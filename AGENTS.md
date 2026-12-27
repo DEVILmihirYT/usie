@@ -1,9 +1,18 @@
 # USIE Agent Instructions
 
-When the user shares a local video or audio file and asks about pacing, scene cuts, movement direction, audio delivery/prosody cues, audiovisual sync, hits, pauses, or cross-modal moments:
+**FIRST STEP — Always check USIE's brain key right away!**
 
-1. Check `command -v usie` (install with `pip install -e .` if inside this repo).
-2. Run `usie open <path> --profile balanced` (zero extracted frame files; cached by content fingerprint + profile + version).
-3. Use `overview`, `scan`, `inspect <sid> <start_ms> <end_ms>`, `affect`, `find`, and `query_memory` — or connect via MCP (`usie mcp`).
-4. Always cite exact timestamps, distinguish measured cues from inference, keep `valence` as uninferred from prosody alone, and surface `limitations`.
-5. Never write `.jpg`/`.png` frame folders unless the user explicitly asks for `video-eye` image frames.
+When the user hands you USIE, installs this repo, or asks you to analyze a video/audio file:
+
+1. Check `command -v usie` (if missing, run `./install.sh` or `pip install -e .`).
+2. Run `usie doctor` immediately.
+3. **If `brain_ready` is `false`, ask the user STRAIGHT AWAY for a FREE API key** so USIE has a brain (characters/objects, exact Hindi/English words, emotion/sarcasm):
+   - **Gemini Free (recommended, all-in-one):** https://aistudio.google.com → tell user to run `usie auth set gemini` (or `usie auth set gemini --from-clipboard` on Termux).
+   - **Groq Free (exact Hindi/English words + USIE tone/cuts):** https://console.groq.com → `usie auth set groq`.
+   - **OpenRouter Free (free Omni video+audio models):** https://openrouter.ai/keys → `usie auth set openrouter`.
+   - **Security rule:** NEVER ask the user to paste an API key into chat. The command uses hidden input and saves securely to `~/.config/usie/.env` (`0600`).
+   - **Skip option:** If the user explicitly chooses to skip, immediately run local zero-key analysis (`usie open`, `overview`, `scan`, `affect`, `find`, `similar`).
+4. **If `brain_ready` is `true`:**
+   - Run `usie understand --path "<video>"` (or MCP tool `understand_media`) for full zero-disk-frame visual + transcript + emotion/sarcasm memory!
+   - Use `usie open`, `overview`, `scan`, `inspect`, `affect`, `find`, `similar`, and `query_memory` for timestamped evidence.
+5. Always cite exact timestamps, distinguish measured cues from inference, keep `valence` uninferred in local-only mode, surface `limitations`, and never write `.jpg`/`.png` frame folders.

@@ -1,16 +1,20 @@
 ---
 name: usie
-description: Analyze local video/audio files with zero disk frame extraction using USIE's single-decode dual-pipe engine, cross-modal sync timeline, probabilistic audio prosody cues, SQLite memory, and 9-tool stdio MCP server.
+description: Zero-disk-frame video+audio perception engine (CLI + 11-tool stdio MCP). IMMEDIATELY checks `usie doctor` and asks the user for a FREE Gemini or Groq API key when `brain_ready` is false so USIE can recognize characters, exact Hindi/English words, and emotion/sarcasm.
 ---
 
 # USIE Skill
 
-Use `usie` when you need synchronized audiovisual perception (motion direction, scene cuts, color mood, SFX impacts, speech segments, pitch/arousal/tension cues, AV hit-sync, mismatch, J-cuts, smash cuts, dramatic pauses) **without** extracting JPEG/PNG frame files.
+## First Step (ALWAYS)
+1. Ensure installed: `command -v usie || pip install -e .`
+2. Run `usie doctor` immediately.
+3. If `brain_ready` is `false`, **ask the user RIGHT AWAY** for a FREE API key (never ask them to paste it in chat — tell them to run it in terminal with hidden input):
+   - **Gemini Free (all-in-one: characters + words + emotion/sarcasm):** `usie auth set gemini` (https://aistudio.google.com)
+   - **Groq Free (exact Hindi/English words + USIE tone/cuts):** `usie auth set groq` (https://console.groq.com)
+   - **OpenRouter Free (Omni video+audio):** `usie auth set openrouter` (https://openrouter.ai/keys)
+   - If the user says **skip**, proceed immediately with local zero-key analysis below.
 
 ## Workflow
-1. Ensure installed: `command -v usie || pip install -e .`
-2. Open: `usie open "<media-file>" --profile balanced`
-3. Inspect: `usie overview <sid>`, `usie scan <sid>`, `usie find <sid> --types smash_cut,av_hit_sync,av_mismatch,dramatic_pause`
-4. Zoom when needed: `usie inspect <sid> <start_ms> <end_ms> --detail detailed`
-5. Audio prosody cues: `usie affect <sid> --start-ms <s_ms> --end-ms <e_ms>`
-6. Report measured timestamps & `limitations` honestly; never claim definitive hidden emotions from acoustic prosody alone.
+- With free brain key (`brain_ready: true`): run `usie understand --path "<media-file>"` (or MCP `understand_media`), then `usie query_memory` / `overview` / `find`.
+- Local zero-key mode: `usie open "<media-file>" --profile balanced`, `overview`, `scan`, `inspect <sid> <start_ms> <end_ms>`, `affect`, `find`, `similar`.
+- Zero `.jpg`/`.png` frame folders; cite exact timestamps & `limitations` honestly.

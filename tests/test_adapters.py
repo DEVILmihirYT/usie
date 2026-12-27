@@ -123,3 +123,47 @@ def test_understand_media_and_env_loader(tmp_path: Path, monkeypatch) -> None:
         assert "Bhaago!" in q["observations"][0]["observation"]
     finally:
         eng.close()
+
+
+def test_understand_needs_key_and_groq_only(tmp_path: Path, monkeypatch) -> None:
+    """When no key is set, return structured needs_api_key prompt; Groq-only mode fuses words + local affect."""
+    for v in ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(v, raising=False)
+
+    mp4 = tmp_path / "groq.mp4"
+    r = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc=duration=2.0:size=160x120:rate=15",
+            "-f", "lavfi", "-i", "sine=frequency=300:duration=2.0",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-shortest", str(mp4),
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr.decode()
+
+    eng = USIEEngine(db_path=":memory:")
+    try:
+        sid = eng.open_media(str(mp4), profile="fast")["session_id"]
+        # 1. No key -> structured onboarding prompt (never crashes!).
+        ask_key = understand_media(eng, sid)
+        assert ask_key["ok"] is False
+        assert ask_key["needs_api_key"] is True
+        assert ask_key["brain_ready"] is False
+        assert any(o["provider"] == "gemini" for o in ask_key["free_options"])
+        assert any(o["provider"] == "groq" for o in ask_key["free_options"])
+
+        # 2. Groq-only mode fuses exact words + USIE local affect & records to memory.
+        monkeypatch.setenv("GROQ_API_KEY", "gsk_dummy_key_1234567890")
+        from usie import adapters as ad
+        monkeypatch.setattr(ad.GroqWhisperAdapter, "transcribe_wav", lambda self, clip, language=None, timeout_s=60: {"text": "Arre bhai bhaago!"})
+        res = understand_media(eng, sid, provider="auto", max_chunks=1)
+        assert res["ok"] is True and res["provider"] == "groq"
+        assert "Arre bhai bhaago!" in res["transcript"]
+        assert "visual_character_id_unavailable_without_gemini_or_openrouter" in res["limitations"]
+        q = eng.query_memory(sid, query="bhaago", source="ai")
+        assert len(q["observations"]) == 1
+    finally:
+        eng.close()

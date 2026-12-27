@@ -70,17 +70,20 @@ Local media (MP4 / MOV / WebM / MKV / WAV / OGG)
 Requires **Python 3.9+**, **NumPy**, and **FFmpeg / FFprobe** on `PATH`.
 
 ```bash
-# Termux / Android
-pkg install ffmpeg python-numpy
+# One-command install (installs USIE + skills + agent auto-rule for Claude Code, OpenCode, Codex, Antigravity)
+curl -fsSL https://raw.githubusercontent.com/DEVILmihirYT/usie/main/install.sh | sh
 
-# Install USIE
+# Or manual (Termux / Android)
+pkg install ffmpeg python-numpy
 git clone https://github.com/DEVILmihirYT/usie.git
 cd usie
 pip install -e .
 
-# Verify environment
+# Check environment & brain status (immediately tells agents to ask for a FREE Gemini/Groq key if unset)
 usie doctor
 ```
+
+> **Automatic Agent Onboarding:** When you hand USIE to **Claude Code**, **OpenCode**, **Codex**, or **Antigravity/AntiGem**, the agent runs `usie doctor` first. If `brain_ready` is `false`, it **immediately asks you** to add a **FREE** Gemini (`usie auth set gemini`, all-in-one) or Groq (`usie auth set groq`, exact Hindi/English words) or OpenRouter (`usie auth set openrouter`) API key privately in your terminal (`~/.config/usie/.env`, mode `0600` — never pasted in chat!). You can also skip to zero-key local timeline/BGM/sync mode anytime.
 
 ---
 
@@ -174,6 +177,12 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.4.0
+
+- **One-shot `install.sh` + multi-agent immediate brain onboarding:** ships `AGENTS.md`, `CLAUDE.md`, `.agents/skills/usie/SKILL.md`, `.claude/skills/usie/SKILL.md`, `.opencode/skills/usie/SKILL.md`, and `.agents/rules/usie.md` so Claude Code, OpenCode, Codex, and Antigravity/AntiGem run `usie doctor` first and **immediately ask for a FREE Gemini / Groq / OpenRouter key** (saved privately via `usie auth set <provider>`, never pasted in chat!) — with graceful skip to zero-key local mode.
+- **Smart `needs_api_key` response in `understand_media` + `usie doctor` `brain_ready`:** returns structured `{ok: false, needs_api_key: true, brain_ready: false, prompt_user, free_options}` instead of throwing an exception when no key is configured.
+- **Groq-only mode (`provider="groq"`):** even with only a free `GROQ_API_KEY`, fuses exact Hindi/English Whisper words with USIE's local tone, pitch, pause, BGM, and timeline data.
 
 ## What's New in v0.3.0
 

@@ -173,7 +173,7 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "session_id": {"type": "string"},
-                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter"], "default": "auto"},
+                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter", "groq"], "default": "auto"},
                 "model": {"type": "string"},
                 "start_ms": {"type": "integer", "default": 0},
                 "end_ms": {"type": "integer"},
@@ -361,7 +361,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.3.0"},
+                            "serverInfo": {"name": "usie", "version": "0.4.0"},
                         },
                     })
                 elif method == "ping":

@@ -47,6 +47,19 @@ def _rss_mb() -> float:
 def _cmd_doctor(_args: argparse.Namespace) -> int:
     import numpy as np
 
+    has_gemini = bool(os.environ.get("GEMINI_API_KEY"))
+    has_or = bool(os.environ.get("OPENROUTER_API_KEY"))
+    has_groq = bool(os.environ.get("GROQ_API_KEY"))
+    brain_providers = [
+        name for name, flag in (("gemini", has_gemini), ("openrouter", has_or), ("groq", has_groq)) if flag
+    ]
+    if has_gemini or has_or:
+        brain_mode = "full_av"
+    elif has_groq:
+        brain_mode = "words_only"
+    else:
+        brain_mode = "none"
+
     checks: dict[str, object] = {
         "python": sys.version.split()[0],
         "numpy": np.__version__,
@@ -54,11 +67,21 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         "ffprobe": shutil.which("ffprobe"),
         "opencode_cli": shutil.which("opencode"),
         "encoders": {},
+        "env_file": str(USER_ENV_PATH),
+        "env_file_exists": USER_ENV_PATH.is_file(),
         "optional_env_keys_present": {
-            "OPENROUTER_API_KEY": bool(os.environ.get("OPENROUTER_API_KEY")),
-            "GEMINI_API_KEY": bool(os.environ.get("GEMINI_API_KEY")),
-            "GROQ_API_KEY": bool(os.environ.get("GROQ_API_KEY")),
+            "OPENROUTER_API_KEY": has_or,
+            "GEMINI_API_KEY": has_gemini,
+            "GROQ_API_KEY": has_groq,
         },
+        "brain_ready": bool(brain_providers),
+        "brain_mode": brain_mode,
+        "brain_providers": brain_providers,
+        "setup_hint": None if brain_providers else (
+            "Ask the user IMMEDIATELY for a FREE Gemini API key (all-in-one: https://aistudio.google.com) "
+            "or FREE Groq API key (exact words: https://console.groq.com). Have them run "
+            "`usie auth set gemini` (or `usie auth set groq`) in their terminal — NEVER ask them to paste keys in chat!"
+        ),
         "free_model_catalog_count": len(FREE_MODEL_CATALOG),
     }
     if checks["ffmpeg"]:
@@ -480,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     pund.add_argument("--path", default=None)
     pund.add_argument("--session-id", default=None)
     pund.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
-    pund.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter"])
+    pund.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter", "groq"])
     pund.add_argument("--model", default=None)
     pund.add_argument("--start-ms", type=int, default=0)
     pund.add_argument("--end-ms", type=int, default=None)

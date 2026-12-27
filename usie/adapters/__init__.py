@@ -506,9 +506,11 @@ def understand_media(
       2. Exact speech transcript (Hindi / English / code-switched)
       3. Tone, emotion & sarcasm cues combining visuals + words + USIE measured prosody!
 
-    Uses zero-disk in-memory fMP4/WAV clips sent to free-tier Gemini / OpenRouter Omni
-    (plus optional Groq Whisper ASR when GROQ_API_KEY is set). Stores structured scenes
-    in USIE SQLite memory with `source='ai'` provenance.
+    Provider auto-selection:
+      - GEMINI_API_KEY set     -> native video+audio Gemini (`gemini-3.6-flash`)
+      - OPENROUTER_API_KEY set -> native video+audio Omni (+ optional Groq Whisper)
+      - GROQ_API_KEY only      -> Groq Whisper exact Hindi/English words + USIE local timeline/prosody
+      - No key set             -> returns structured `needs_api_key: true` prompt (never crashes!)
     """
     ov = engine.get_overview(session_id)
     dur_ms = int(ov["media"]["duration_ms"] or 0)
@@ -528,18 +530,37 @@ def understand_media(
                 chosen_provider = "gemini"
             elif os.environ.get("OPENROUTER_API_KEY"):
                 chosen_provider = "openrouter"
+            elif os.environ.get("GROQ_API_KEY"):
+                chosen_provider = "groq"
             else:
-                raise RuntimeError(
-                    "No multimodal free API key configured. Save a working GEMINI_API_KEY "
-                    "(or OPENROUTER_API_KEY + optional GROQ_API_KEY) via `usie auth set gemini --from-clipboard` "
-                    "or ~/.config/usie/.env."
-                )
+                return {
+                    "ok": False,
+                    "needs_api_key": True,
+                    "brain_ready": False,
+                    "session_id": session_id,
+                    "prompt_user": (
+                        "USIE needs a FREE API key to unlock its brain (character/object recognition, "
+                        "exact Hindi/English words, and emotion/sarcasm). Ask the user to add one privately "
+                        "in their terminal (NEVER paste keys in chat): "
+                        "`usie auth set gemini` (all-in-one, free at https://aistudio.google.com) OR "
+                        "`usie auth set groq` (exact words, free at https://console.groq.com) "
+                        "+ optional `usie auth set openrouter`. Or continue with local zero-key timeline only."
+                    ),
+                    "free_options": [
+                        {"provider": "gemini", "capabilities": "characters + exact words + emotion/sarcasm", "command": "usie auth set gemini", "url": "https://aistudio.google.com"},
+                        {"provider": "groq", "capabilities": "exact Hindi/English words + USIE tone/cuts", "command": "usie auth set groq", "url": "https://console.groq.com"},
+                        {"provider": "openrouter", "capabilities": "free Omni video+audio models", "command": "usie auth set openrouter", "url": "https://openrouter.ai/keys"},
+                    ],
+                    "local_fallback_available": True,
+                }
         if chosen_provider == "gemini":
             adapter = GeminiAdapter(model=model or "gemini-3.6-flash")
         elif chosen_provider == "openrouter":
             adapter = OpenRouterAdapter(model=model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
             if os.environ.get("GROQ_API_KEY"):
                 groq = GroqWhisperAdapter()
+        elif chosen_provider == "groq":
+            groq = GroqWhisperAdapter(model=model or "whisper-large-v3-turbo")
         else:
             raise ValueError(f"Unsupported provider for understand_media: {chosen_provider}")
 
@@ -551,6 +572,54 @@ def understand_media(
         nxt = min(e_ms, cur + step)
         windows.append((cur, nxt))
         cur = nxt
+
+    # Groq-only fast path: exact Hindi/English transcript fused with USIE local prosody/timeline.
+    if chosen_provider == "groq" and adapter is None:
+        assert groq is not None
+        scenes: list[dict] = []
+        transcripts: list[str] = []
+        lims: list[str] = ["visual_character_id_unavailable_without_gemini_or_openrouter"]
+        for w0, w1 in windows:
+            text = ""
+            if ov["media"]["has_audio"]:
+                wav = engine.get_media_clip(session_id, w0, w1, mode="audio", fmt="wav", max_bytes=1_800_000)
+                tr = groq.transcribe_wav(wav, language=language)
+                text = str(tr.get("text") or "").strip()
+            else:
+                lims.append("no_audio")
+            aff = engine.get_audio_affect(session_id, start_ms=w0, end_ms=w1).get("affect", {})
+            scene = {
+                "window_ms": [w0, w1],
+                "spoken_text": text,
+                "affect_cues": aff,
+                "characters_and_objects": [],
+                "uncertainties": ["groq_whisper_is_audio_only_no_visual_object_recognition"],
+            }
+            scenes.append(scene)
+            if text:
+                transcripts.append(f"[{w0/1000:.1f}s-{w1/1000:.1f}s] {text}")
+            if record and text:
+                engine.record_observation(
+                    session_id=session_id,
+                    start_ms=w0,
+                    end_ms=w1,
+                    observation=f"Words (Groq Whisper): {text[:1200]}",
+                    source="ai",
+                    confidence=0.85,
+                    tags=["understand", "provider:groq", f"model:{groq.model}"],
+                )
+        if e_ms > windows[-1][1]:
+            lims.append(f"capped_to_first_{len(windows)}_chunks_of_{step}ms_up_to_{windows[-1][1]}ms")
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "provider": "groq",
+            "model": groq.model,
+            "windows_analyzed": len(windows),
+            "transcript": "\n".join(transcripts),
+            "scenes": scenes,
+            "limitations": list(dict.fromkeys(lims)),
+        }
 
     scene_results: list[dict] = []
     all_transcripts: list[str] = []
