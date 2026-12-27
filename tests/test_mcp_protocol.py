@@ -65,6 +65,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "get_audio_affect",
             "get_media_clip_info",
             "find_moments",
+            "find_similar_moments",
             "record_observation",
             "query_memory",
         ]
@@ -88,12 +89,14 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
         assert clip_b64["data_url"].startswith("data:video/mp4;base64,")
 
         call(11, "find_moments", {"session_id": sid, "limit": 10})
-        rec = call(12, "record_observation", {"session_id": sid, "start_ms": 500, "observation": "Color bars visible", "tags": ["bars"]})
+        sim = call(12, "find_similar_moments", {"session_id": sid, "timestamp_ms": 0, "top_k": 3})
+        assert sim["descriptor"] == "visual_signature_v1"
+        rec = call(13, "record_observation", {"session_id": sid, "start_ms": 500, "observation": "Color bars visible", "tags": ["bars"]})
         assert rec["source"] == "ai"
-        qm = call(13, "query_memory", {"session_id": sid, "query": "bars"})
+        qm = call(14, "query_memory", {"session_id": sid, "query": "bars"})
         assert len(qm["observations"]) == 1
 
-        bad = rpc(14, "tools/call", {"name": "nonexistent_tool", "arguments": {}})
+        bad = rpc(15, "tools/call", {"name": "nonexistent_tool", "arguments": {}})
         assert bad["result"]["isError"] is True
     finally:
         proc.stdin.close()

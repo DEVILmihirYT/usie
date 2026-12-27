@@ -13,12 +13,16 @@ Design guardrails (zero PyTorch, zero fake emotion mind-reading):
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Optional
+import sys
+from typing import Deque, Optional
 
 import numpy as np
 
 from ..core.config import Profile
+
+_DC_SLOTS = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 
 def _mad(arr: np.ndarray) -> float:
@@ -42,7 +46,7 @@ def _band_label(val: Optional[float], conf: float) -> str:
     return "high"
 
 
-@dataclass
+@dataclass(**_DC_SLOTS)
 class AudioFrame:
     t_ms: int
     rms_dbfs: float
@@ -218,15 +222,15 @@ class StreamingAudioAnalyzer:
         self._yin_freqs = np.fft.rfftfreq(self._yin_nfft, d=1.0 / self.sr)
         self._yin_bp = ((self._yin_freqs >= 80.0) & (self._yin_freqs <= 3400.0)).astype(np.float64)
 
-        # Bounded ring of compact 100-4000 Hz 1024-pt Hann power snapshots (every 50ms) for
-        # sharp 15.6 Hz-resolution persistent spectral floor BGM-under-speech detection.
+        # Truly O(1)-memory rolling 3-second 1024-pt Hann power ring (60 x 50ms snapshots = ~60 KB even on 10h video!).
         self._bgm_nfft = 1024
         self._bgm_freqs = np.fft.rfftfreq(self._bgm_nfft, d=1.0 / self.sr).astype(np.float32)
         self._bgm_bins = np.where((self._bgm_freqs >= 100.0) & (self._bgm_freqs <= 4000.0))[0]
         self._bgm_hann = np.hanning(self._bgm_nfft).astype(np.float32)
         self._bgm_tail = np.zeros(self._bgm_nfft, dtype=np.float32)
-        self._bgm_ring: list[np.ndarray] = []
-        self._bgm_frame_indices: list[int] = []
+        self._bgm_ring: Deque[np.ndarray] = deque(maxlen=60)  # 3.0s @ 50ms
+        self._bgm_snap_count = 0
+        self._bgm_spans: list[tuple[int, int]] = []  # compact (start_frame_idx, end_frame_idx) intervals
         self._buf = np.empty(0, dtype=np.float32)
         self._total_samples = 0
         self._consumed_samples = 0
@@ -252,10 +256,11 @@ class StreamingAudioAnalyzer:
         while self._buf.size >= need:
             win = self._buf[: self.win_len]
             yin_win = self._buf[: self.yin_len]
-            # Slide 1024-sample rolling buffer for 50ms 1024-pt Hann BGM snapshots.
+            # Slide 1024-sample rolling buffer in-place (avoids np.roll allocation).
             hop = self._buf[: self.hop_len]
-            self._bgm_tail = np.roll(self._bgm_tail, -hop.size)
-            self._bgm_tail[-hop.size :] = hop
+            hsz = hop.size
+            self._bgm_tail[:-hsz] = self._bgm_tail[hsz:]
+            self._bgm_tail[-hsz:] = hop
             t_ms = self._start_ms + int(round(self._consumed_samples * 1000.0 / self.sr))
             self._process_frame(t_ms, win, yin_win)
             self._buf = self._buf[self.hop_len :]
@@ -315,12 +320,16 @@ class StreamingAudioAnalyzer:
         vocal_rms_dbfs = float(20.0 * np.log10(vocal_rms + 1e-12))
         syllable_env = float(np.sqrt(max(syll_p / total_p, 1e-12)) * rms)
 
-        # Store compact 100-4000 Hz 1024-pt Hann power snapshot every 5 hops (50ms).
+        # Update O(1) rolling 3s 1024-pt Hann power ring every 5 hops (50ms) and score every 0.5s.
         if self._frame_idx % 5 == 0 and self._bgm_bins.size > 0 and self._consumed_samples >= self._bgm_nfft:
             bspec = np.fft.rfft(self._bgm_tail * self._bgm_hann, n=self._bgm_nfft)
             bpow = (np.abs(bspec).astype(np.float32) ** 2) + 1e-20
             self._bgm_ring.append(bpow[self._bgm_bins])
-            self._bgm_frame_indices.append(self._frame_idx)
+            self._bgm_snap_count += 1
+            if len(self._bgm_ring) >= 20 and self._bgm_snap_count % 10 == 0:
+                if self._window_has_persistent_bgm():
+                    span_frames = len(self._bgm_ring) * 5
+                    self._bgm_spans.append((max(0, self._frame_idx - span_frames + 5), self._frame_idx + 5))
 
         # Energy-gated YIN F0 estimation on every 2nd hop (50 Hz pitch contour).
         f0_hz: Optional[float] = None
@@ -545,66 +554,48 @@ class StreamingAudioAnalyzer:
             "limitations": lim_u,
         }
 
-    def _detect_persistent_bgm(self, n_frames: int, active_mask: np.ndarray) -> np.ndarray:
-        """Detect soft background music underneath dominant speech via persistent spectral floor.
-
-        Based on rolling 3-second Q20 background power floor B_k = Q_{0.20}(P_{:,k}),
-        local-median tonal prominence D_k = 10*log10(B_k / median_{k+-6}(B_j)) > 6 dB
-        in 100-4000 Hz, requiring >= 4 distinct peaks persisting (±1 bin) across >= 55%
-        of frames in the window (rejecting single-tone stationary hum).
-        """
-        mask = np.zeros(n_frames, dtype=bool)
-        snaps = self._bgm_ring
-        fidx = self._bgm_frame_indices
-        if len(snaps) < 20:  # < 1 second
-            return mask
-        win_snaps = 60  # 60 * 50ms = 3.0s
-        stride = 10     # evaluate every 0.5s
+    def _window_has_persistent_bgm(self) -> bool:
+        """Evaluate O(1)-memory rolling 3s Q20 persistent spectral floor window."""
+        if len(self._bgm_ring) < 20:
+            return False
         eps = 1e-18
         k_half = 6
-        for s0 in range(0, len(snaps), stride):
-            s1 = min(len(snaps), s0 + win_snaps)
-            if s1 - s0 < 20:
-                break
-            fi0, fi1 = fidx[s0], min(n_frames, fidx[s1 - 1] + 5)
-            if not np.any(active_mask[fi0:fi1]):
-                continue
-            mat = np.stack(snaps[s0:s1], axis=0)  # (T, K)
-            # Q20 floor suppresses transient speech syllables and exposes steady BGM bed.
-            bg = np.quantile(mat, 0.20, axis=0)
-            if float(np.max(bg)) < 1e-10:
-                continue
-            # Local median across k ± 6 bins.
-            n_bins = bg.shape[0]
-            med = np.empty_like(bg)
-            for j in range(n_bins):
-                lo = max(0, j - k_half)
-                hi = min(n_bins, j + k_half + 1)
-                med[j] = float(np.median(bg[lo:hi]))
-            prom_db = 10.0 * np.log10((bg + eps) / (med + eps))
-            # Local maxima > 6 dB, enforcing non-adjacent spacing (>= 2 bins) to avoid peak splitting.
-            cand_peaks = []
-            for j in range(1, n_bins - 1):
-                if prom_db[j] > 6.0 and prom_db[j] >= prom_db[j - 1] and prom_db[j] >= prom_db[j + 1]:
-                    if not cand_peaks or j - cand_peaks[-1] >= 2:
-                        cand_peaks.append(j)
-            if len(cand_peaks) < 4:
-                continue
-            # Require >= 4 peaks to persist within ±1 bin above local frame median across >= 55% of snapshots.
-            frame_med = np.median(mat, axis=1, keepdims=True) + eps
-            ratio_db = 10.0 * np.log10((mat + eps) / frame_med)
-            persistent_count = 0
-            for pk in cand_peaks:
-                lo = max(0, pk - 1)
-                hi = min(n_bins, pk + 2)
-                peak_track = np.max(ratio_db[:, lo:hi], axis=1)
-                if float(np.mean(peak_track > 3.5)) >= 0.55:
-                    persistent_count += 1
-            if persistent_count >= 4:
-                # Reject trivial single-tone buzz (require non-zero frequency spread across peaks).
-                freqs_pk = self._bgm_freqs[self._bgm_bins[cand_peaks]]
-                if float(np.max(freqs_pk) - np.min(freqs_pk)) >= 80.0:
-                    mask[fi0:fi1] = True
+        mat = np.stack(list(self._bgm_ring), axis=0)  # (T<=60, K)
+        bg = np.quantile(mat, 0.20, axis=0)
+        if float(np.max(bg)) < 1e-10:
+            return False
+        padded = np.pad(bg, (k_half, k_half), mode="edge")
+        med = np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * k_half + 1), axis=1)
+        prom_db = 10.0 * np.log10((bg + eps) / (med + eps))
+        n_bins = bg.shape[0]
+        cand_peaks = []
+        for j in range(1, n_bins - 1):
+            if prom_db[j] > 6.0 and prom_db[j] >= prom_db[j - 1] and prom_db[j] >= prom_db[j + 1]:
+                if not cand_peaks or j - cand_peaks[-1] >= 2:
+                    cand_peaks.append(j)
+        if len(cand_peaks) < 4:
+            return False
+        frame_med = np.median(mat, axis=1, keepdims=True) + eps
+        ratio_db = 10.0 * np.log10((mat + eps) / frame_med)
+        persistent_count = 0
+        for pk in cand_peaks:
+            lo = max(0, pk - 1)
+            hi = min(n_bins, pk + 2)
+            peak_track = np.max(ratio_db[:, lo:hi], axis=1)
+            if float(np.mean(peak_track > 3.5)) >= 0.55:
+                persistent_count += 1
+        if persistent_count < 4:
+            return False
+        freqs_pk = self._bgm_freqs[self._bgm_bins[cand_peaks]]
+        return float(np.max(freqs_pk) - np.min(freqs_pk)) >= 80.0
+
+    def _detect_persistent_bgm(self, n_frames: int, active_mask: np.ndarray) -> np.ndarray:
+        """Project compact O(1)-memory persistent BGM intervals onto frame indices."""
+        mask = np.zeros(n_frames, dtype=bool)
+        for fi0, fi1 in self._bgm_spans:
+            lo, hi = max(0, fi0), min(n_frames, fi1)
+            if lo < hi and np.any(active_mask[lo:hi]):
+                mask[lo:hi] = True
         return mask
 
     def finalize(self) -> AudioResult:

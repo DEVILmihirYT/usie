@@ -5,7 +5,7 @@ Stdout isolation guarantee:
   redirected to stderr so accidental print() calls or library noise can never
   corrupt the MCP protocol stream.
 
-Exposes 9 minimal, token-budgeted tools for continuous agentic perception:
+Exposes 10 minimal, token-budgeted tools for continuous agentic perception:
   1. open_media
   2. get_overview
   3. scan_timeline
@@ -13,8 +13,9 @@ Exposes 9 minimal, token-budgeted tools for continuous agentic perception:
   5. get_audio_affect
   6. get_media_clip_info
   7. find_moments
-  8. record_observation
-  9. query_memory
+  8. find_similar_moments
+  9. record_observation
+  10. query_memory
 """
 from __future__ import annotations
 
@@ -133,6 +134,20 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "find_similar_moments",
+        "description": "Retrieve visually similar shots/keyframes using cosine similarity over compact in-memory keyframe signatures stored in SQLite (visual_signature_v1 or optional ONNX CLIP; zero disk image files).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "timestamp_ms": {"type": "integer", "description": "Anchor timestamp in ms to match visually similar keyframes against."},
+                "top_k": {"type": "integer", "default": 6, "minimum": 1, "maximum": 25},
+                "exclude_within_ms": {"type": "integer", "default": 1000},
+            },
+            "required": ["session_id", "timestamp_ms"],
+        },
+    },
+    {
         "name": "record_observation",
         "description": "Save a provenance-tagged timestamped observation (source='ai'|'user'|'measured') into persistent multimodal memory.",
         "inputSchema": {
@@ -227,6 +242,13 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             end_ms=int(args["end_ms"]) if args.get("end_ms") is not None else None,
             limit=int(args.get("limit", 30)),
         )
+    if name == "find_similar_moments":
+        return engine.find_similar_moments(
+            session_id=args["session_id"],
+            timestamp_ms=int(args["timestamp_ms"]),
+            top_k=int(args.get("top_k", 6)),
+            exclude_within_ms=int(args.get("exclude_within_ms", 1000)),
+        )
     if name == "record_observation":
         return engine.record_observation(
             session_id=args["session_id"],
@@ -306,7 +328,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.1.0"},
+                            "serverInfo": {"name": "usie", "version": "0.2.0"},
                         },
                     })
                 elif method == "ping":

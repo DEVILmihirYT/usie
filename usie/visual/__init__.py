@@ -7,11 +7,15 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import sys
 from typing import Deque, Optional
 
 import numpy as np
 
 from ..core.config import Profile
+from .embeddings import ONNXClipEmbedder, SIGNATURE_NAME, embed_frame
+
+_DC_SLOTS = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 _ZONE_NAMES = (
     ("top_left", "top_center", "top_right"),
@@ -36,7 +40,7 @@ def _mad(arr: np.ndarray) -> float:
     return float(np.median(np.abs(arr - med)))
 
 
-@dataclass
+@dataclass(**_DC_SLOTS)
 class VisualSample:
     pts_ms: int
     dt_ms: int
@@ -77,23 +81,46 @@ class VisualSample:
 
 
 @dataclass
+class KeyframeRecord:
+    pts_ms: int
+    reason: str
+    descriptor: str
+    vector: np.ndarray
+    luma: float
+    warmth: float
+    saturation: float
+    motion: float
+    dir_label: str
+
+
+@dataclass
 class VisualResult:
     samples: list[VisualSample]
     events: list[dict]
     summary: dict
+    keyframes: list[KeyframeRecord] = field(default_factory=list)
 
 
 class StreamingVisualAnalyzer:
     """Bounded-RAM temporal visual analyzer driven frame-by-frame."""
 
-    def __init__(self, profile: Profile) -> None:
+    def __init__(
+        self,
+        profile: Profile,
+        embedder: Optional[ONNXClipEmbedder] = None,
+        max_keyframes: int = 180,
+    ) -> None:
         self.profile = profile
+        self._embedder = embedder
+        self._max_keyframes = int(max_keyframes)
         self._prev_gray: Optional[np.ndarray] = None
         self._prev_hist: Optional[np.ndarray] = None
         self._prev_pts_ms: Optional[int] = None
         self._prev_dir: str = "stationary"
         self._motion_hist: Deque[float] = deque(maxlen=60)
+        self._last_kf_ms: int = -10_000
         self.samples: list[VisualSample] = []
+        self.keyframes: list[KeyframeRecord] = []
 
     def _color_hist(self, rgb: np.ndarray, gray: np.ndarray) -> np.ndarray:
         # Compact 48-bin normalized distribution: 24 luma + 8 R + 8 G + 8 B.
@@ -310,6 +337,37 @@ class StreamingVisualAnalyzer:
                 active_regions=zones,
             )
 
+        # Capture compact in-memory keyframe descriptor at shot starts, scene cuts,
+        # or strong motion peaks (spaced >= 1.2s apart, capped at max_keyframes).
+        if len(self.keyframes) < self._max_keyframes:
+            kf_reason: Optional[str] = None
+            if not self.keyframes:
+                kf_reason = "shot_start"
+            elif sample.hist_dist >= self.profile.cut_threshold and (pts_ms - self._last_kf_ms >= 350):
+                kf_reason = "scene_cut"
+            elif sample.hist_dist >= self.profile.soft_cut_threshold and (pts_ms - self._last_kf_ms >= 1200):
+                kf_reason = "soft_cut"
+            elif sample.motion_peak >= 0.25 and (pts_ms - self._last_kf_ms >= 1500):
+                kf_reason = "motion_peak"
+            elif pts_ms - self._last_kf_ms >= 10_000:
+                kf_reason = "periodic_anchor"
+            if kf_reason is not None:
+                desc_name, vec = embed_frame(rgb_frame, self._embedder)
+                self.keyframes.append(
+                    KeyframeRecord(
+                        pts_ms=pts_ms,
+                        reason=kf_reason,
+                        descriptor=desc_name,
+                        vector=vec,
+                        luma=sample.luma,
+                        warmth=sample.warmth,
+                        saturation=sample.saturation,
+                        motion=sample.motion_rate,
+                        dir_label=sample.dir_label,
+                    )
+                )
+                self._last_kf_ms = pts_ms
+
         self._prev_gray = gray
         self._prev_hist = hist
         self._prev_pts_ms = pts_ms
@@ -523,5 +581,7 @@ class StreamingVisualAnalyzer:
             "avg_warmth": round(avg_warm, 3),
             "freeze_ratio": round(sum(1 for s in samples if s.is_freeze) / float(len(samples)), 3),
             "black_ratio": round(sum(1 for s in samples if s.is_black) / float(len(samples)), 3),
+            "keyframes_indexed": len(self.keyframes),
+            "embedding_backend": self._embedder.name if self._embedder is not None else SIGNATURE_NAME,
         }
-        return VisualResult(samples=samples, events=events, summary=summary)
+        return VisualResult(samples=samples, events=events, summary=summary, keyframes=self.keyframes)

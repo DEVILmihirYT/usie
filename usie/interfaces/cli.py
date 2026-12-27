@@ -212,6 +212,31 @@ def _cmd_memory(args: argparse.Namespace) -> int:
         eng.close()
 
 
+def _cmd_keyframes(args: argparse.Namespace) -> int:
+    eng = USIEEngine(db_path=args.db)
+    try:
+        _print_json(eng.list_keyframes(args.session_id, start_ms=args.start_ms, end_ms=args.end_ms, limit=args.limit))
+        return 0
+    finally:
+        eng.close()
+
+
+def _cmd_similar(args: argparse.Namespace) -> int:
+    eng = USIEEngine(db_path=args.db)
+    try:
+        _print_json(
+            eng.find_similar_moments(
+                args.session_id,
+                timestamp_ms=args.timestamp_ms,
+                top_k=args.top_k,
+                exclude_within_ms=args.exclude_within_ms,
+            )
+        )
+        return 0
+    finally:
+        eng.close()
+
+
 def _cmd_ask(args: argparse.Namespace) -> int:
     eng = USIEEngine(db_path=args.db)
     try:
@@ -365,6 +390,18 @@ def build_parser() -> argparse.ArgumentParser:
     pmm.add_argument("--source", default=None, choices=["ai", "user", "measured"])
     pmm.add_argument("--limit", type=int, default=30)
 
+    pkf = sub.add_parser("keyframes", help="List indexed zero-disk keyframe descriptors")
+    pkf.add_argument("session_id")
+    pkf.add_argument("--start-ms", type=int, default=0)
+    pkf.add_argument("--end-ms", type=int, default=None)
+    pkf.add_argument("--limit", type=int, default=40)
+
+    psim = sub.add_parser("similar", help="Find visually similar moments via cosine similarity")
+    psim.add_argument("session_id")
+    psim.add_argument("timestamp_ms", type=int)
+    psim.add_argument("--top-k", type=int, default=6)
+    psim.add_argument("--exclude-within-ms", type=int, default=1000)
+
     pask = sub.add_parser("ask", help="Ask a free/compatible AI model about a session/video")
     pask.add_argument("question")
     pask.add_argument("--session-id", default=None)
@@ -400,6 +437,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         "clip": _cmd_clip,
         "record": _cmd_record,
         "memory": _cmd_memory,
+        "keyframes": _cmd_keyframes,
+        "similar": _cmd_similar,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

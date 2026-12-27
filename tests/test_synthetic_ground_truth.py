@@ -318,3 +318,35 @@ def test_dp_av_assignment_and_persistent_soft_bgm() -> None:
     assert r_mix.summary["speech_ratio"] > 0.4, r_mix.summary
     assert r_mix.summary["music_ratio"] > 0.3, r_mix.summary
     assert r_mix.summary["overlap_ratio"] > 0.2, r_mix.summary
+
+
+def test_keyframe_signature_similarity_recurring_scene(tmp_path: Path) -> None:
+    """Zero-disk keyframe descriptors rank recurring scene A above contrasting scene B."""
+    def frame_fn(t: float, w: int, h: int) -> np.ndarray:
+        img = np.zeros((h, w, 3), dtype=np.uint8)
+        if t < 2.0 or t >= 4.0:
+            # Recurring Scene A: bright warm gold sky + dark blue lower band.
+            img[: h // 2, :] = (235, 190, 70)
+            img[h // 2 :, :] = (25, 45, 110)
+        else:
+            # Contrasting Scene B: dark emerald/teal vertical bars.
+            img[:, : w // 2] = (15, 70, 55)
+            img[:, w // 2 :] = (30, 140, 90)
+        return img
+
+    clip = _make_raw_av_clip(tmp_path / "recurring.mp4", 6.0, 10, 160, 120, frame_fn)
+    eng = USIEEngine(db_path=":memory:")
+    try:
+        opened = eng.open_media(str(clip), profile="balanced")
+        sid = opened["session_id"]
+        kfs = eng.list_keyframes(sid)
+        assert kfs["total_keyframes"] >= 3, kfs
+        res = eng.find_similar_moments(sid, timestamp_ms=0, top_k=5, exclude_within_ms=1000)
+        assert res["descriptor"] == "visual_signature_v1"
+        assert len(res["matches"]) >= 1
+        # Top match for Scene A (t=0s) must be recurring Scene A (t>=4.0s), NOT Scene B (2..4s)!
+        top = res["matches"][0]
+        assert top["pts_ms"] >= 3900, res
+        assert top["similarity"] > 0.95, res
+    finally:
+        eng.close()

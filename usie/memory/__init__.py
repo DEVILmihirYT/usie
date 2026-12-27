@@ -104,6 +104,17 @@ class MemoryStore:
                 payload_json TEXT NOT NULL,
                 created_at REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS keyframes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                pts_ms INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                descriptor TEXT NOT NULL,
+                vector_blob BLOB NOT NULL,
+                meta_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_kf_session ON keyframes(session_id, pts_ms);
             """
         )
         self._conn.commit()
@@ -405,3 +416,61 @@ class MemoryStore:
                 (cache_key, session_id, int(start_ms), int(end_ms), detail, json.dumps(payload), time.time()),
             )
             self._conn.commit()
+
+    def save_keyframes(self, session_id: str, rows: list[tuple[int, str, str, bytes, dict]]) -> None:
+        """Persist compact keyframe descriptor vectors (512B/frame float32 BLOB, zero image files)."""
+        with self._lock:
+            self._conn.execute("DELETE FROM keyframes WHERE session_id=?", (session_id,))
+            if rows:
+                self._conn.executemany(
+                    "INSERT INTO keyframes (session_id, pts_ms, reason, descriptor, vector_blob, meta_json) VALUES (?, ?, ?, ?, ?, ?)",
+                    [(session_id, int(pts), rsn, desc, blob, json.dumps(meta)) for pts, rsn, desc, blob, meta in rows],
+                )
+            self._conn.commit()
+
+    def list_keyframes(
+        self,
+        session_id: str,
+        start_ms: int = 0,
+        end_ms: Optional[int] = None,
+        limit: int = 40,
+    ) -> tuple[list[dict], int]:
+        with self._lock:
+            where = ["session_id=?", "pts_ms>=?"]
+            params: list = [session_id, int(start_ms)]
+            if end_ms is not None:
+                where.append("pts_ms<=?")
+                params.append(int(end_ms))
+            sql_w = " AND ".join(where)
+            total = int(self._conn.execute(f"SELECT COUNT(*) FROM keyframes WHERE {sql_w}", params).fetchone()[0])
+            rows = self._conn.execute(
+                f"SELECT pts_ms, reason, descriptor, meta_json FROM keyframes WHERE {sql_w} ORDER BY pts_ms ASC LIMIT ?",
+                params + [max(1, min(limit, 200))],
+            ).fetchall()
+            out = [
+                {
+                    "pts_ms": r["pts_ms"],
+                    "reason": r["reason"],
+                    "descriptor": r["descriptor"],
+                    "meta": json.loads(r["meta_json"]),
+                }
+                for r in rows
+            ]
+            return out, total
+
+    def get_keyframe_vectors(self, session_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT pts_ms, reason, descriptor, vector_blob, meta_json FROM keyframes WHERE session_id=? ORDER BY pts_ms ASC",
+                (session_id,),
+            ).fetchall()
+            return [
+                {
+                    "pts_ms": r["pts_ms"],
+                    "reason": r["reason"],
+                    "descriptor": r["descriptor"],
+                    "vector_blob": r["vector_blob"],
+                    "meta": json.loads(r["meta_json"]),
+                }
+                for r in rows
+            ]

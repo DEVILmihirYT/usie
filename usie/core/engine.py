@@ -10,17 +10,18 @@ from ..audio import AudioResult, StreamingAudioAnalyzer, empty_audio_result
 from ..memory import MemoryStore
 from ..sync import METHODOLOGY, fuse_multimodal
 from ..visual import StreamingVisualAnalyzer, VisualResult
+from ..visual.embeddings import cosine_similarity, pack_vector, unpack_vector
 from .config import get_profile
 from .decoder import stream_decode
 from .probe import MediaInfo, probe_media
 from .streamer import ClipPayload, slice_clip
 
 
-ANALYSIS_VERSION = "0.1.1"
+ANALYSIS_VERSION = "0.2.0"
 
 
 class USIEEngine:
-    """Thread-safe facade exposing all 9 USIE perception & memory operations."""
+    """Thread-safe facade exposing all 10 USIE perception, memory & similarity operations."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
         self.memory = MemoryStore(db_path=db_path)
@@ -108,6 +109,26 @@ class USIEEngine:
             timeline_bins=sync_res.timeline_bins,
             events=sync_res.events,
         )
+        if vis_res.keyframes:
+            self.memory.save_keyframes(
+                session_id,
+                [
+                    (
+                        kf.pts_ms,
+                        kf.reason,
+                        kf.descriptor,
+                        pack_vector(kf.vector),
+                        {
+                            "luma": round(kf.luma, 3),
+                            "warmth": round(kf.warmth, 3),
+                            "saturation": round(kf.saturation, 3),
+                            "motion": round(kf.motion, 3),
+                            "dir": kf.dir_label,
+                        },
+                    )
+                    for kf in vis_res.keyframes
+                ],
+            )
         with self._lock:
             self._media_cache[session_id] = info
 
@@ -364,3 +385,65 @@ class USIEEngine:
             source=source,
             limit=limit,
         )
+
+    def list_keyframes(
+        self,
+        session_id: str,
+        start_ms: int = 0,
+        end_ms: Optional[int] = None,
+        limit: int = 40,
+    ) -> dict:
+        self._require_session(session_id)
+        rows, total = self.memory.list_keyframes(session_id, start_ms=start_ms, end_ms=end_ms, limit=limit)
+        return {
+            "session_id": session_id,
+            "returned": len(rows),
+            "total_keyframes": total,
+            "truncated": len(rows) < total,
+            "keyframes": rows,
+        }
+
+    def find_similar_moments(
+        self,
+        session_id: str,
+        timestamp_ms: int,
+        top_k: int = 6,
+        exclude_within_ms: int = 1000,
+    ) -> dict:
+        """Cosine-similarity retrieval over zero-disk keyframe signatures in SQLite."""
+        self._require_session(session_id)
+        all_kf = self.memory.get_keyframe_vectors(session_id)
+        if not all_kf:
+            return {
+                "session_id": session_id,
+                "query_ms": int(timestamp_ms),
+                "descriptor": None,
+                "matches": [],
+                "note": "no_keyframes_indexed_for_session",
+            }
+        anchor = min(all_kf, key=lambda r: abs(r["pts_ms"] - int(timestamp_ms)))
+        q_vec = unpack_vector(anchor["vector_blob"])
+        scored: list[dict] = []
+        for r in all_kf:
+            if abs(r["pts_ms"] - anchor["pts_ms"]) <= int(exclude_within_ms):
+                continue
+            if r["descriptor"] != anchor["descriptor"]:
+                continue
+            sim = cosine_similarity(q_vec, unpack_vector(r["vector_blob"]))
+            scored.append({
+                "pts_ms": r["pts_ms"],
+                "similarity": round(sim, 4),
+                "reason": r["reason"],
+                "descriptor": r["descriptor"],
+                "meta": r["meta"],
+            })
+        scored.sort(key=lambda x: x["similarity"], reverse=True)
+        return {
+            "session_id": session_id,
+            "query_ms": int(timestamp_ms),
+            "anchor_ms": anchor["pts_ms"],
+            "anchor_reason": anchor["reason"],
+            "descriptor": anchor["descriptor"],
+            "total_candidates": len(scored),
+            "matches": scored[: max(1, min(int(top_k), 25))],
+        }
