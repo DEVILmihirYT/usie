@@ -218,6 +218,15 @@ class StreamingAudioAnalyzer:
         self._yin_freqs = np.fft.rfftfreq(self._yin_nfft, d=1.0 / self.sr)
         self._yin_bp = ((self._yin_freqs >= 80.0) & (self._yin_freqs <= 3400.0)).astype(np.float64)
 
+        # Bounded ring of compact 100-4000 Hz 1024-pt Hann power snapshots (every 50ms) for
+        # sharp 15.6 Hz-resolution persistent spectral floor BGM-under-speech detection.
+        self._bgm_nfft = 1024
+        self._bgm_freqs = np.fft.rfftfreq(self._bgm_nfft, d=1.0 / self.sr).astype(np.float32)
+        self._bgm_bins = np.where((self._bgm_freqs >= 100.0) & (self._bgm_freqs <= 4000.0))[0]
+        self._bgm_hann = np.hanning(self._bgm_nfft).astype(np.float32)
+        self._bgm_tail = np.zeros(self._bgm_nfft, dtype=np.float32)
+        self._bgm_ring: list[np.ndarray] = []
+        self._bgm_frame_indices: list[int] = []
         self._buf = np.empty(0, dtype=np.float32)
         self._total_samples = 0
         self._consumed_samples = 0
@@ -243,6 +252,10 @@ class StreamingAudioAnalyzer:
         while self._buf.size >= need:
             win = self._buf[: self.win_len]
             yin_win = self._buf[: self.yin_len]
+            # Slide 1024-sample rolling buffer for 50ms 1024-pt Hann BGM snapshots.
+            hop = self._buf[: self.hop_len]
+            self._bgm_tail = np.roll(self._bgm_tail, -hop.size)
+            self._bgm_tail[-hop.size :] = hop
             t_ms = self._start_ms + int(round(self._consumed_samples * 1000.0 / self.sr))
             self._process_frame(t_ms, win, yin_win)
             self._buf = self._buf[self.hop_len :]
@@ -301,6 +314,13 @@ class StreamingAudioAnalyzer:
         vocal_rms = rms * float(np.sqrt(max(vocal_ratio, 1e-12)))
         vocal_rms_dbfs = float(20.0 * np.log10(vocal_rms + 1e-12))
         syllable_env = float(np.sqrt(max(syll_p / total_p, 1e-12)) * rms)
+
+        # Store compact 100-4000 Hz 1024-pt Hann power snapshot every 5 hops (50ms).
+        if self._frame_idx % 5 == 0 and self._bgm_bins.size > 0 and self._consumed_samples >= self._bgm_nfft:
+            bspec = np.fft.rfft(self._bgm_tail * self._bgm_hann, n=self._bgm_nfft)
+            bpow = (np.abs(bspec).astype(np.float32) ** 2) + 1e-20
+            self._bgm_ring.append(bpow[self._bgm_bins])
+            self._bgm_frame_indices.append(self._frame_idx)
 
         # Energy-gated YIN F0 estimation on every 2nd hop (50 Hz pitch contour).
         f0_hz: Optional[float] = None
@@ -525,6 +545,68 @@ class StreamingAudioAnalyzer:
             "limitations": lim_u,
         }
 
+    def _detect_persistent_bgm(self, n_frames: int, active_mask: np.ndarray) -> np.ndarray:
+        """Detect soft background music underneath dominant speech via persistent spectral floor.
+
+        Based on rolling 3-second Q20 background power floor B_k = Q_{0.20}(P_{:,k}),
+        local-median tonal prominence D_k = 10*log10(B_k / median_{k+-6}(B_j)) > 6 dB
+        in 100-4000 Hz, requiring >= 4 distinct peaks persisting (±1 bin) across >= 55%
+        of frames in the window (rejecting single-tone stationary hum).
+        """
+        mask = np.zeros(n_frames, dtype=bool)
+        snaps = self._bgm_ring
+        fidx = self._bgm_frame_indices
+        if len(snaps) < 20:  # < 1 second
+            return mask
+        win_snaps = 60  # 60 * 50ms = 3.0s
+        stride = 10     # evaluate every 0.5s
+        eps = 1e-18
+        k_half = 6
+        for s0 in range(0, len(snaps), stride):
+            s1 = min(len(snaps), s0 + win_snaps)
+            if s1 - s0 < 20:
+                break
+            fi0, fi1 = fidx[s0], min(n_frames, fidx[s1 - 1] + 5)
+            if not np.any(active_mask[fi0:fi1]):
+                continue
+            mat = np.stack(snaps[s0:s1], axis=0)  # (T, K)
+            # Q20 floor suppresses transient speech syllables and exposes steady BGM bed.
+            bg = np.quantile(mat, 0.20, axis=0)
+            if float(np.max(bg)) < 1e-10:
+                continue
+            # Local median across k ± 6 bins.
+            n_bins = bg.shape[0]
+            med = np.empty_like(bg)
+            for j in range(n_bins):
+                lo = max(0, j - k_half)
+                hi = min(n_bins, j + k_half + 1)
+                med[j] = float(np.median(bg[lo:hi]))
+            prom_db = 10.0 * np.log10((bg + eps) / (med + eps))
+            # Local maxima > 6 dB, enforcing non-adjacent spacing (>= 2 bins) to avoid peak splitting.
+            cand_peaks = []
+            for j in range(1, n_bins - 1):
+                if prom_db[j] > 6.0 and prom_db[j] >= prom_db[j - 1] and prom_db[j] >= prom_db[j + 1]:
+                    if not cand_peaks or j - cand_peaks[-1] >= 2:
+                        cand_peaks.append(j)
+            if len(cand_peaks) < 4:
+                continue
+            # Require >= 4 peaks to persist within ±1 bin above local frame median across >= 55% of snapshots.
+            frame_med = np.median(mat, axis=1, keepdims=True) + eps
+            ratio_db = 10.0 * np.log10((mat + eps) / frame_med)
+            persistent_count = 0
+            for pk in cand_peaks:
+                lo = max(0, pk - 1)
+                hi = min(n_bins, pk + 2)
+                peak_track = np.max(ratio_db[:, lo:hi], axis=1)
+                if float(np.mean(peak_track > 3.5)) >= 0.55:
+                    persistent_count += 1
+            if persistent_count >= 4:
+                # Reject trivial single-tone buzz (require non-zero frequency spread across peaks).
+                freqs_pk = self._bgm_freqs[self._bgm_bins[cand_peaks]]
+                if float(np.max(freqs_pk) - np.min(freqs_pk)) >= 80.0:
+                    mask[fi0:fi1] = True
+        return mask
+
     def finalize(self) -> AudioResult:
         frames = self.frames
         if not frames:
@@ -554,7 +636,13 @@ class StreamingAudioAnalyzer:
             return res
 
         noise_floor = float(max(-65.0, min(-30.0, float(np.percentile(rms, 10)))))
-        silence_thr = max(-46.0, noise_floor + 8.0)
+        dyn_range = float(np.percentile(rms, 90) - np.percentile(rms, 10))
+        # Only lift the adaptive silence gate above -46 dBFS when the track actually has
+        # dynamic modulation (>= 8 dB); otherwise a steady quiet BGM pad gets swallowed as silence!
+        if dyn_range >= 8.0:
+            silence_thr = max(-46.0, min(-28.0, noise_floor + 8.0))
+        else:
+            silence_thr = -46.0
         is_silence = rms < silence_thr
         is_active = ~is_silence
 
@@ -572,9 +660,10 @@ class StreamingAudioAnalyzer:
 
         # Speech-like: active + strong vocal band + (voicing or speech-like envelope modulation).
         speech_mask = is_active & (v_rat_sm >= 0.48) & ((voiced_frac >= 0.14) | (mod_sm >= 2.2)) & (flat_sm < 0.36)
-        # Music-like: active + tonal/low flatness + steady envelope (lower local modulation than bare speech).
-        music_raw = is_active & (flat_sm < 0.19) & (mod_sm < 4.5)
-        # Require sustained spans (>= 0.8s) to label music.
+        # Music-like (independent overlapping layers!):
+        #   1. Non-speech steady tonal spans (>= 0.8s, flatness < 0.19, mod < 4.5 dB)
+        #   2. Persistent spectral floor detector (catches soft BGM underneath dominant narration!)
+        music_raw = is_active & (~speech_mask) & (flat_sm < 0.19) & (mod_sm < 4.5)
         music_mask = np.zeros_like(music_raw)
         run_s = None
         min_music_frames = max(10, int(round(800.0 / self.profile.audio_hop_ms)))
@@ -587,6 +676,8 @@ class StreamingAudioAnalyzer:
                 run_s = None
         if run_s is not None and len(music_raw) - run_s >= min_music_frames:
             music_mask[run_s:] = True
+        persistent_bgm = self._detect_persistent_bgm(len(frames), is_active)
+        music_mask = music_mask | persistent_bgm
 
         # Baseline stats for speaker-relative affect estimation.
         active_rms = rms[is_active]

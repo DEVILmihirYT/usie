@@ -22,13 +22,15 @@ Local media (MP4 / MOV / WebM / MKV / WAV / OGG)
    - Vectorized SAD block      - Energy-gated O(N log N) YIN F0      │
      motion & direction        - Flatness / centroid / flux / ZCR    │
    - 3×3 active regions        - Speech vs music vs SFX vs silence   │
-   - 48-bin YRGB scene cuts    - Speaking-rate proxy (Hindi/English) │
-   - Freeze/black/color mood   - Probabilistic arousal & tension     │
-   - Frames discarded on-fly     (valence=None — never fake emotion) │
-              │                           │                          │
+   - 48-bin YRGB scene cuts    - 1024-pt Q20 persistent floor BGM    │
+   - Freeze/black/color mood     detector (catches soft BGM under VO!) │
+   - Frames discarded on-fly   - Speaking-rate proxy (Hindi/English) │
+              │                - Probabilistic arousal & tension     │
+              │                  (valence=None — never fake emotion) │
               └───────────────────────────┴──────────────┬───────────┘
                                                          ▼
                                             CrossModalSyncEngine
+                                   Optimal monotonic DP AV assignment
                                    Unified PTS millisecond timeline:
                                    av_hit_sync · av_mismatch · smash_cut
                                    audio_leads_cut · dramatic_pause
@@ -162,18 +164,27 @@ Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API
 Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
 
 - **Real 58.65 s 720×1280 portrait Hindi narrated Short** (`balanced`, 10 fps, 90×160 analysis stream):
-  - **3.90× faster than real-time** (15.05 s elapsed)
-  - **46.74 MiB peak RSS**
-  - First video frame: **103 ms** · First audio sample: **90 ms**
-  - `pts_parsed`: **587 / 587** (`pts_fallback: 0`)
-  - `used_single_decode_dual_pipe`: `true`
-  - Cache reopen: **96 ms**
-  - Extracted `.jpg`/`.png`/`.wav` files: **0**
-  - Detected 239 synchronized events (23 hard cuts, 31 SFX impacts, 29 speech segments, 11 vocal bursts, 7 hit-syncs, 7 AV mismatches, 5 J-cuts, 3 dramatic pauses, 2 smash cuts, 9 tension ramps)
+  - **2.71× faster than real-time** (21.61 s elapsed with 1024-pt persistent BGM detector; 15.05 s / 3.90× in rc1)
+  - **43.64 MiB peak RSS**
+  - First video frame: **118 ms** · First audio sample: **96 ms**
+  - `pts_parsed`: **587 / 587** (`pts_fallback: 0`) · `used_single_decode_dual_pipe`: `true`
+  - Cache reopen: **279 ms** · Extracted `.jpg`/`.png`/`.wav` files: **0**
+  - Detected **256 synchronized events**: 23 hard cuts, 33 SFX impacts, 33 speech segments (`speech_ratio: 0.728`), **5 overlapping soft-BGM segments (`music_ratio: 0.452`, upgraded from `0.0` after GPT-6.3 Astra code review!)**, 13 vocal bursts, 7 hit-syncs, 8 AV mismatches, 6 J-cuts, 4 smash cuts (upgraded via monotonic DP assignment!), 3 dramatic pauses, 9 tension ramps, `limitations: ["background_music_overlap"]`
+- **30-minute continuous AV stress test** (`1801.38 s`, 320×180 @ 10 fps, 35.3 MB synthetic H.264+AAC, `fast` profile):
+  - **3.07× faster than real-time** (586.15 s elapsed)
+  - **163.63 MiB peak RSS** (vs 600 MiB budget — zero OOM, zero deadlock, zero crash)
+  - `pts_parsed`: **9,007 / 9,007** (`pts_fallback: 0`) · `audio_samples`: **28,800,171**
+  - Cache reopen: **320 ms** · Extracted `.jpg`/`.png`/`.wav` files: **0**
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126 analysis stream):
   - **1.31× faster than real-time** (6.86 s elapsed) · **41.35 MiB peak RSS**
   - `pts_parsed`: **215 / 215** · `audio_status`: `no_audio` (no crash, no fake cues)
-- **Automated suite (`pytest -v`):** 8/8 tests passing — note these are **synthetic / controlled ground-truth tests** (AV sync offset + J-cut, left-to-right vs right-to-left block motion, YIN pitch 125 Hz vs 265 Hz & silence safety, audio-only & provenance memory, URI security rejection & cancellation lifecycle, in-memory fMP4/WAV slicing, real stdio JSON-RPC 9-tool MCP isolation, adapter transport negotiation), **not** a claim of universal audiovisual accuracy.
+- **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
+- **Automated suite (`pytest -v`):** **9/9 tests passing** — note these are **synthetic / controlled ground-truth tests** (AV sync offset + J-cut, optimal monotonic DP AV assignment `[0,70]` vs `[-70,30]`, persistent spectral floor soft-BGM under speech + quiet-BGM silence-gate regression, left-to-right vs right-to-left block motion, YIN pitch 125 Hz vs 265 Hz & silence safety, audio-only & provenance memory, URI security rejection & FFmpeg cancellation lifecycle, in-memory fMP4/WAV slicing, real stdio JSON-RPC 9-tool MCP isolation, adapter transport negotiation), **not** a claim of universal audiovisual accuracy.
+
+## Roadmap (v0.2)
+
+- **Optional semantic keyframe memory (suggested in GPT-6.3 Astra code review):** event-triggered, quantized MobileCLIP-compatible ONNX embeddings computed in memory on shot/motion peaks and stored in SQLite for cosine-similarity moment retrieval — without PyTorch or paid APIs.
+- **Audio PTS preservation & `__slots__` AudioFrame optimization:** further shrink 30-min RSS from ~164 MiB toward ~50 MiB.
 
 ---
 

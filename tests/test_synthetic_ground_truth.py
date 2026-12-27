@@ -274,3 +274,47 @@ def test_security_uri_rejection_and_cancel_lifecycle(tmp_path: Path) -> None:
     stats = stream_decode(info, get_profile("balanced"), on_video_frame=on_v, on_audio_chunk=lambda _t, _a: None, cancel_event=cancel)
     assert "cancelled" in stats.warnings
     assert stats.video_frames < 50
+
+
+def test_dp_av_assignment_and_persistent_soft_bgm() -> None:
+    """Verify GPT-6.3 Astra review fixes: optimal DP matching + soft BGM under speech."""
+    from usie.sync import _match_av_hits_dp
+
+    # Greedy nearest-neighbor fails on visual [0, 70] vs audio [-70, 30] (gets 1 sync pair);
+    # monotonic DP must find BOTH synchronized pairs (0,-70) and (70,30).
+    vis = [{"start_ms": 0, "confidence": 0.9}, {"start_ms": 70, "confidence": 0.9}]
+    aud = [{"start_ms": -70, "confidence": 0.9}, {"start_ms": 30, "confidence": 0.9}]
+    pairs = _match_av_hits_dp(vis, aud, sync_tol_ms=80, max_tol_ms=350)
+    assert len(pairs) == 2
+    assert all(abs(d) <= 80 for _, _, d in pairs)
+
+    # Persistent spectral floor catches soft 4-tone BGM bed underneath dominant narration.
+    sr = 16000
+    t = np.arange(int(sr * 6.0), dtype=np.float64) / sr
+    prof = get_profile("balanced")
+    f0 = 170.0 + 15.0 * np.sin(2 * math.pi * 1.4 * t)
+    ph = np.cumsum(2 * math.pi * f0 / sr)
+    voice = 0.40 * (0.35 + 0.65 * np.maximum(0.0, np.sin(2 * math.pi * 4.5 * t))) * (
+        (np.sin(ph) + 0.5 * np.sin(2 * ph) + 0.3 * np.sin(3 * ph)) / 1.8
+    )
+    bgm = 0.08 * (
+        np.sin(2 * math.pi * 220 * t)
+        + np.sin(2 * math.pi * 330 * t)
+        + np.sin(2 * math.pi * 494 * t)
+        + np.sin(2 * math.pi * 659 * t)
+    ) / 4.0
+
+    # Quiet steady BGM alone must NOT be classified as 100% silence.
+    an_bgm = StreamingAudioAnalyzer(prof)
+    an_bgm.push(0, bgm.astype(np.float32))
+    r_bgm = an_bgm.finalize()
+    assert r_bgm.summary["silence_ratio"] < 0.2, r_bgm.summary
+    assert r_bgm.summary["music_ratio"] > 0.5, r_bgm.summary
+
+    # Speech + soft BGM must preserve speech_ratio AND detect overlapping music_ratio!
+    an_mix = StreamingAudioAnalyzer(prof)
+    an_mix.push(0, (voice + bgm).astype(np.float32))
+    r_mix = an_mix.finalize()
+    assert r_mix.summary["speech_ratio"] > 0.4, r_mix.summary
+    assert r_mix.summary["music_ratio"] > 0.3, r_mix.summary
+    assert r_mix.summary["overlap_ratio"] > 0.2, r_mix.summary

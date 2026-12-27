@@ -37,6 +37,65 @@ class SyncResult:
     methodology: dict
 
 
+def _match_av_hits_dp(
+    vis_hits: list[dict],
+    aud_hits: list[dict],
+    sync_tol_ms: int = 80,
+    max_tol_ms: int = 350,
+) -> list[tuple[int, int, int]]:
+    """Optimal monotonic DP assignment maximizing (sync_pairs, total_pairs, -total_abs_offset).
+
+    Fixes greedy nearest-neighbor failure (e.g., visual [0, 70] ms vs audio [-70, 30] ms:
+    greedy produces 1 synced pair; DP finds both synced pairs!).
+    Returns list of (vi, ai, delta_ms) where delta_ms = audio_ms - visual_ms.
+    """
+    nv, na = len(vis_hits), len(aud_hits)
+    if nv == 0 or na == 0:
+        return []
+    # Score tuple: (synced_count, matched_count, -total_abs_offset_ms)
+    neg_inf = (-1, -1, -10**12)
+    dp = [[(0, 0, 0) for _ in range(na + 1)] for _ in range(nv + 1)]
+    choice = [[0 for _ in range(na + 1)] for _ in range(nv + 1)]  # 1=skip_v, 2=skip_a, 3=pair
+
+    for i in range(1, nv + 1):
+        vt = int(vis_hits[i - 1]["start_ms"])
+        vc = float(vis_hits[i - 1].get("confidence", 0.5))
+        for j in range(1, na + 1):
+            at = int(aud_hits[j - 1]["start_ms"])
+            ac = float(aud_hits[j - 1].get("confidence", 0.5))
+            best = dp[i - 1][j]
+            ch = 1
+            if dp[i][j - 1] > best:
+                best = dp[i][j - 1]
+                ch = 2
+            delta = at - vt
+            ad = abs(delta)
+            if ad <= max_tol_ms and (ad <= sync_tol_ms or (vc >= 0.5 and ac >= 0.5)):
+                prev = dp[i - 1][j - 1]
+                cand = (prev[0] + (1 if ad <= sync_tol_ms else 0), prev[1] + 1, prev[2] - ad)
+                if cand > best:
+                    best = cand
+                    ch = 3
+            dp[i][j] = best
+            choice[i][j] = ch
+
+    pairs: list[tuple[int, int, int]] = []
+    i, j = nv, na
+    while i > 0 and j > 0:
+        ch = choice[i][j]
+        if ch == 3:
+            delta = int(aud_hits[j - 1]["start_ms"]) - int(vis_hits[i - 1]["start_ms"])
+            pairs.append((i - 1, j - 1, delta))
+            i -= 1
+            j -= 1
+        elif ch == 1:
+            i -= 1
+        else:
+            j -= 1
+    pairs.reverse()
+    return pairs
+
+
 def fuse_multimodal(
     info: MediaInfo,
     visual: VisualResult,
@@ -57,38 +116,23 @@ def fuse_multimodal(
     cross_events: list[dict] = []
 
     if visual.samples and audio.has_audio and audio.frames:
-        vis_hits = [
-            e for e in visual.events
-            if e["type"] in ("scene_cut", "motion_burst")
-        ]
-        aud_hits = [
-            e for e in audio.events
-            if e["type"] in ("sfx_impact", "vocal_burst")
-        ]
-        used_aud: set[int] = set()
-        used_vis: set[int] = set()
+        vis_hits = sorted(
+            [e for e in visual.events if e["type"] in ("scene_cut", "motion_burst")],
+            key=lambda e: int(e["start_ms"]),
+        )
+        aud_hits = sorted(
+            [e for e in audio.events if e["type"] in ("sfx_impact", "vocal_burst")],
+            key=lambda e: int(e["start_ms"]),
+        )
 
-        # 1. Hit sync & AV mismatch (nearest pairing within 350ms).
-        for vi, ve in enumerate(vis_hits):
-            best_ai: Optional[int] = None
-            best_abs = 999_999
-            best_delta = 0
-            for ai, ae in enumerate(aud_hits):
-                if ai in used_aud:
-                    continue
-                delta = ae["start_ms"] - ve["start_ms"]  # negative => audio leads visual
-                ad = abs(delta)
-                if ad <= 350 and ad < best_abs:
-                    best_abs = ad
-                    best_ai = ai
-                    best_delta = delta
-            if best_ai is None:
-                continue
-            ae = aud_hits[best_ai]
+        # 1. Optimal monotonic DP assignment for hit-sync & AV mismatch.
+        for vi, ai, delta in _match_av_hits_dp(vis_hits, aud_hits, sync_tol_ms=80, max_tol_ms=350):
+            ve = vis_hits[vi]
+            ae = aud_hits[ai]
+            best_abs = abs(delta)
+            best_delta = delta
             # Psychoacoustic sync tolerance: ±80ms (audio lead 30-80ms counts synchronous).
             if best_abs <= 80:
-                used_vis.add(vi)
-                used_aud.add(best_ai)
                 if ve["type"] == "scene_cut" and ve.get("subtype") == "hard":
                     cross_events.append({
                         "type": "smash_cut",
@@ -117,26 +161,22 @@ def fuse_multimodal(
                             "audio_type": ae["type"],
                         },
                     })
-            elif 80 < best_abs <= 350:
-                # Report mismatch only when both events are sharp and salient.
-                if ve["confidence"] >= 0.5 and ae["confidence"] >= 0.5:
-                    used_vis.add(vi)
-                    used_aud.add(best_ai)
-                    cross_events.append({
-                        "type": "av_mismatch",
-                        "subtype": "audio_leads" if best_delta < 0 else "audio_lags",
-                        "start_ms": min(ve["start_ms"], ae["start_ms"]),
-                        "end_ms": max(ve["end_ms"], ae["end_ms"]),
-                        "confidence": round(min(0.92, min(ve["confidence"], ae["confidence"])), 2),
-                        "source": "measured",
-                        "modality": "cross_modal",
-                        "data": {
-                            "visual_ms": ve["start_ms"],
-                            "audio_ms": ae["start_ms"],
-                            "lead_ms": -best_delta,  # positive => audio leads visual
-                            "severity": "moderate" if best_abs < 200 else "strong",
-                        },
-                    })
+            else:
+                cross_events.append({
+                    "type": "av_mismatch",
+                    "subtype": "audio_leads" if best_delta < 0 else "audio_lags",
+                    "start_ms": min(ve["start_ms"], ae["start_ms"]),
+                    "end_ms": max(ve["end_ms"], ae["end_ms"]),
+                    "confidence": round(min(0.92, min(ve["confidence"], ae["confidence"])), 2),
+                    "source": "measured",
+                    "modality": "cross_modal",
+                    "data": {
+                        "visual_ms": ve["start_ms"],
+                        "audio_ms": ae["start_ms"],
+                        "lead_ms": -best_delta,  # positive => audio leads visual
+                        "severity": "moderate" if best_abs < 200 else "strong",
+                    },
+                })
 
         # 2. Audio-leads-cut (J-cut: speech/SFX starts 80..600ms before hard scene cut).
         cuts = [e for e in visual.events if e["type"] == "scene_cut" and e.get("subtype") == "hard"]

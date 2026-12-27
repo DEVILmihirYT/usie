@@ -16,7 +16,7 @@ from .probe import MediaInfo, probe_media
 from .streamer import ClipPayload, slice_clip
 
 
-ANALYSIS_VERSION = "0.1.0"
+ANALYSIS_VERSION = "0.1.1"
 
 
 class USIEEngine:
