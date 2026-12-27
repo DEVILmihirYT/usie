@@ -1,8 +1,37 @@
 """Processing profiles and runtime resource guardrails."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Optional
+
+USER_ENV_PATH = Path.home() / ".config" / "usie" / ".env"
+
+
+def load_user_env(path: Optional[Path] = None) -> list[str]:
+    """Load KEY=VALUE pairs from ~/.config/usie/.env without overriding existing env vars.
+
+    Never prints or logs secret values. Returns only the list of loaded key names.
+    """
+    p = path or USER_ENV_PATH
+    if not p.is_file():
+        return []
+    loaded: list[str] = []
+    try:
+        for raw_line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            val = v.strip().strip('"').strip("'")
+            if key and val and key not in os.environ:
+                os.environ[key] = val
+                loaded.append(key)
+    except OSError:
+        return []
+    return loaded
 
 
 @dataclass(frozen=True)

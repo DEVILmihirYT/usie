@@ -27,6 +27,8 @@ import traceback
 from pathlib import Path
 from typing import Any, Optional
 
+from ..adapters import understand_media
+from ..core.config import load_user_env
 from ..core.engine import USIEEngine
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -165,6 +167,24 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "understand_media",
+        "description": "Identify visible characters/objects/actions, exact Hindi/English spoken words, and combined emotion/sarcasm cues by sending zero-disk fMP4 clips + USIE prosody to a free multimodal AI (requires GEMINI_API_KEY or OPENROUTER_API_KEY in ~/.config/usie/.env). Saves scenes into SQLite memory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter"], "default": "auto"},
+                "model": {"type": "string"},
+                "start_ms": {"type": "integer", "default": 0},
+                "end_ms": {"type": "integer"},
+                "chunk_ms": {"type": "integer", "default": 20000},
+                "max_chunks": {"type": "integer", "default": 3, "minimum": 1, "maximum": 10},
+                "language": {"type": "string"},
+            },
+            "required": ["session_id"],
+        },
+    },
+    {
         "name": "query_memory",
         "description": "Retrieve prior observations and measured events matching keywords or a time range, with provenance and timestamps.",
         "inputSchema": {
@@ -259,6 +279,18 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             confidence=float(args.get("confidence", 0.75)),
             tags=args.get("tags"),
         )
+    if name == "understand_media":
+        return understand_media(
+            engine,
+            session_id=args["session_id"],
+            provider=args.get("provider", "auto"),
+            model=args.get("model"),
+            start_ms=int(args.get("start_ms", 0)),
+            end_ms=int(args["end_ms"]) if args.get("end_ms") is not None else None,
+            chunk_ms=int(args.get("chunk_ms", 20000)),
+            max_chunks=int(args.get("max_chunks", 3)),
+            language=args.get("language"),
+        )
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -273,6 +305,7 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
 
 def serve_stdio(db_path: str | Path | None = None) -> int:
     """Run the JSON-RPC 2.0 MCP server strictly over stdio."""
+    load_user_env()
     # Isolate fd 1 exclusively for JSON-RPC frames; divert accidental stdout to stderr.
     rpc_fd = os.dup(1)
     os.dup2(2, 1)
@@ -328,7 +361,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.2.0"},
+                            "serverInfo": {"name": "usie", "version": "0.3.0"},
                         },
                     })
                 elif method == "ping":

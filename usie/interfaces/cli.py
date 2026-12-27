@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+import getpass
 from ..adapters import (
     FREE_MODEL_CATALOG,
     GeminiAdapter,
@@ -20,7 +21,9 @@ from ..adapters import (
     OpenCodeCLIAdapter,
     OpenRouterAdapter,
     ask_video,
+    understand_media,
 )
+from ..core.config import USER_ENV_PATH, load_user_env
 from ..core.engine import USIEEngine
 from .mcp_server import serve_stdio
 
@@ -237,6 +240,77 @@ def _cmd_similar(args: argparse.Namespace) -> int:
         eng.close()
 
 
+def _cmd_understand(args: argparse.Namespace) -> int:
+    eng = USIEEngine(db_path=args.db)
+    try:
+        opened = eng.open_media(args.path, profile=args.profile) if args.path else None
+        sid = opened["session_id"] if opened else args.session_id
+        if not sid:
+            raise ValueError("Provide either --path or --session-id")
+        res = understand_media(
+            eng,
+            session_id=sid,
+            provider=args.provider,
+            model=args.model,
+            start_ms=args.start_ms,
+            end_ms=args.end_ms,
+            chunk_ms=args.chunk_ms,
+            max_chunks=args.max_chunks,
+            language=args.language,
+            record=not args.no_record,
+        )
+        _print_json(res)
+        return 0
+    finally:
+        eng.close()
+
+
+def _cmd_auth(args: argparse.Namespace) -> int:
+    """Securely store a free provider API key in ~/.config/usie/.env (mode 0600, zero echo)."""
+    import urllib.error
+    import urllib.request
+
+    env_map = {
+        "gemini": "GEMINI_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+        "groq": "GROQ_API_KEY",
+    }
+    var = env_map[args.provider]
+    if args.from_clipboard:
+        clip_bin = shutil.which("termux-clipboard-get")
+        if not clip_bin:
+            raise RuntimeError("termux-clipboard-get not found; omit --from-clipboard to enter securely.")
+        raw = subprocess.run([clip_bin], capture_output=True, text=True, timeout=10).stdout.strip()
+    else:
+        raw = getpass.getpass(f"Enter {var} (input hidden): ").strip()
+    if not raw or "\n" in raw or " " in raw or len(raw) < 20:
+        raise ValueError(f"Input does not look like a valid {var} token.")
+
+    # Verify key before saving (never prints secret or raw URL containing secret).
+    if args.provider == "gemini" and not args.skip_verify:
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=20",
+            headers={"x-goog-api-key": raw},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"Gemini verification failed (HTTP {resp.status})")
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode("utf-8", "ignore").replace(raw, "<REDACTED>")[:260]
+            raise RuntimeError(f"Gemini key rejected (HTTP {e.code}): {msg}") from e
+
+    USER_ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    if USER_ENV_PATH.exists():
+        lines = [ln for ln in USER_ENV_PATH.read_text(encoding="utf-8").splitlines() if not ln.startswith(f"{var}=")]
+    lines.append(f"{var}={raw}")
+    USER_ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(USER_ENV_PATH, 0o600)
+    _print_json({"ok": True, "provider": args.provider, "var": var, "saved_to": str(USER_ENV_PATH), "mode": "0600"})
+    return 0
+
+
 def _cmd_ask(args: argparse.Namespace) -> int:
     eng = USIEEngine(db_path=args.db)
     try:
@@ -249,7 +323,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         if provider == "openrouter":
             adapter = OpenRouterAdapter(model=args.model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
         elif provider == "gemini":
-            adapter = GeminiAdapter(model=args.model or "gemini-2.5-flash")
+            adapter = GeminiAdapter(model=args.model or "gemini-3.6-flash")
         elif provider == "opencode":
             adapter = OpenCodeCLIAdapter(model=args.model or "opencode/deepseek-v4.1-flash-free")
         elif provider == "openai-compat":
@@ -402,6 +476,26 @@ def build_parser() -> argparse.ArgumentParser:
     psim.add_argument("--top-k", type=int, default=6)
     psim.add_argument("--exclude-within-ms", type=int, default=1000)
 
+    pund = sub.add_parser("understand", help="Full visual + exact transcript + emotion/sarcasm understanding (free Gemini / OpenRouter Omni + Groq Whisper)")
+    pund.add_argument("--path", default=None)
+    pund.add_argument("--session-id", default=None)
+    pund.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
+    pund.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter"])
+    pund.add_argument("--model", default=None)
+    pund.add_argument("--start-ms", type=int, default=0)
+    pund.add_argument("--end-ms", type=int, default=None)
+    pund.add_argument("--chunk-ms", type=int, default=20000)
+    pund.add_argument("--max-chunks", type=int, default=3)
+    pund.add_argument("--language", default=None)
+    pund.add_argument("--no-record", action="store_true")
+
+    pauth = sub.add_parser("auth", help="Securely store free provider keys in ~/.config/usie/.env (mode 0600)")
+    pauth_sub = pauth.add_subparsers(dest="auth_cmd", required=True)
+    pset = pauth_sub.add_parser("set", help="Save a free API key silently without echoing")
+    pset.add_argument("provider", choices=["gemini", "openrouter", "groq"])
+    pset.add_argument("--from-clipboard", action="store_true")
+    pset.add_argument("--skip-verify", action="store_true")
+
     pask = sub.add_parser("ask", help="Ask a free/compatible AI model about a session/video")
     pask.add_argument("question")
     pask.add_argument("--session-id", default=None)
@@ -423,6 +517,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    load_user_env()
     parser = build_parser()
     args = parser.parse_args(argv)
     dispatch = {
@@ -439,6 +534,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         "memory": _cmd_memory,
         "keyframes": _cmd_keyframes,
         "similar": _cmd_similar,
+        "understand": _cmd_understand,
+        "auth": _cmd_auth,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

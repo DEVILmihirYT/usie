@@ -5,7 +5,14 @@ import subprocess
 from pathlib import Path
 
 from usie import USIEEngine
-from usie.adapters import ask_video, build_openai_content, build_perception_pack
+from usie.adapters import (
+    GeminiAdapter,
+    ask_video,
+    build_openai_content,
+    build_perception_pack,
+    understand_media,
+)
+from usie.core.config import load_user_env
 
 
 class _FakeAdapter:
@@ -61,5 +68,58 @@ def test_adapter_transport_negotiation(tmp_path: Path) -> None:
         assert fake.seen_pack.clip is None
         mem = eng.query_memory(sid, query="Verified", source="ai")
         assert len(mem["observations"]) == 1
+    finally:
+        eng.close()
+
+
+def test_understand_media_and_env_loader(tmp_path: Path, monkeypatch) -> None:
+    """Verify understand_media JSON scene fusion + memory persistence + .env loader."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("# comment\nUSIE_TEST_DUMMY=abc123\n")
+    monkeypatch.delenv("USIE_TEST_DUMMY", raising=False)
+    loaded = load_user_env(env_file)
+    assert loaded == ["USIE_TEST_DUMMY"]
+    assert __import__("os").environ["USIE_TEST_DUMMY"] == "abc123"
+
+    # GeminiAdapter must keep the key in x-goog-api-key header, never in the URL query string.
+    ga = GeminiAdapter(api_key="AQ.test_dummy_token_value_1234567890")
+    assert ga.model == "gemini-3.6-flash"
+
+    mp4 = tmp_path / "und.mp4"
+    r = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc=duration=2.0:size=160x120:rate=15",
+            "-f", "lavfi", "-i", "sine=frequency=330:duration=2.0",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-shortest", str(mp4),
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr.decode()
+
+    class _MockOmni:
+        capabilities = ["text", "image", "audio", "video"]
+        model = "mock-omni"
+
+        def ask(self, pack):
+            assert pack.clip is not None and pack.clip.mode == "av"
+            return {
+                "answer": '```json\n{"window_ms":[0,2000],"summary":"Herobrine raises sword","characters_and_objects":["Herobrine","sword"],"actions":["raises sword"],"spoken_text":"Bhaago!","language":"hi","emotion_and_sarcasm":{"label":"tense","is_sarcastic_likely":false,"confidence":0.78,"evidence":"urgent shout + raised sword + high pitch"},"uncertainties":[]}\n```',
+                "limitations": [],
+            }
+
+    eng = USIEEngine(db_path=":memory:")
+    try:
+        sid = eng.open_media(str(mp4), profile="fast")["session_id"]
+        res = understand_media(eng, sid, adapter_override=_MockOmni(), max_chunks=2)
+        assert res["windows_analyzed"] == 1
+        assert "Bhaago!" in res["transcript"]
+        assert res["scenes"][0]["emotion_and_sarcasm"]["label"] == "tense"
+        # Saved into SQLite memory so keyword retrieval works!
+        q = eng.query_memory(sid, query="Herobrine", source="ai")
+        assert len(q["observations"]) == 1
+        assert "Bhaago!" in q["observations"][0]["observation"]
     finally:
         eng.close()

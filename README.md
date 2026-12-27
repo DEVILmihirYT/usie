@@ -1,6 +1,6 @@
 # USIE — Universal Sensory Intelligence Engine
 
-Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, and a **zero-dependency 10-tool stdio MCP server** that gives any AI model structured eyes, ears, and on-demand media windows — even on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no mandatory API key**.
+Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, **multimodal `understand` fusion** (characters + exact Hindi/English words + emotion/sarcasm via free Gemini / OpenRouter Omni + optional Groq Whisper), and a **zero-dependency 11-tool stdio MCP server** — runs on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no paid APIs required**.
 
 > Built as the next step beyond static frame extractors like [`video-eye`](https://github.com/DEVILmihirYT/video-eye): inspired by agentic `video_read` and native multimodal perception workflows, redesigned from first principles for bounded memory, zero extracted `.jpg`/`.png` frame files, and honest evidence-based prosody cues.
 
@@ -44,12 +44,12 @@ Local media (MP4 / MOV / WebM / MKV / WAV / OGG)
                                                          │
                  ┌───────────────────────────────────────┴───────────────────────────┐
                  ▼                                                                   ▼
-      10-Tool Stdio MCP Server                                           Universal AI Adapters
+      11-Tool Stdio MCP Server                                           Universal AI Adapters
       (zero SDK deps, fd-1 isolated)                                     - Native Omni (fMP4+audio)
       open_media · get_overview · scan_timeline                          - Native Video VL + affect
       inspect_window · get_audio_affect · find_moments                   - Text-only LLMs (full-arc
       find_similar_moments · get_media_clip_info                           sampled timeline + events)
-      record_observation · query_memory
+      record_observation · understand_media · query_memory
 ```
 
 ---
@@ -108,6 +108,13 @@ usie clip <session_id> 4000 8000 --mode av --format mp4
 usie record <session_id> 4000 "Key scene transition" --source user --tags cut,hook
 usie memory <session_id> --query "transition"
 
+# Optional: save a free API key securely (~/.config/usie/.env, mode 0600, zero echo)
+usie auth set gemini --from-clipboard   # or openrouter / groq
+
+# Full multimodal understanding: characters + exact Hindi/English words + tone/emotion/sarcasm
+usie understand --path path/to/video.mp4 --provider auto --max-chunks 3
+usie memory <session_id> --query "Herobrine"
+
 # Ask a free/compatible AI model using capability-negotiated transport
 usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
   --session-id <session_id> --provider opencode --model opencode/deepseek-v4.1-flash-free
@@ -118,7 +125,7 @@ usie benchmark path/to/video.mp4 --profile balanced
 
 ---
 
-## MCP Server Setup (10 Tools, Zero SDK Dependencies)
+## MCP Server Setup (11 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -146,6 +153,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `find_moments` | Search indexed events by type, time range, and confidence |
 | `find_similar_moments` | Cosine-similarity retrieval across zero-disk keyframe signatures |
 | `record_observation` | Store provenance-tagged observation (`ai` / `user` / `measured`) |
+| `understand_media` | Fuses visuals (characters/actions) + exact words + emotion/sarcasm via free Gemini/Omni |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -166,6 +174,11 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.3.0
+
+- **`usie understand` + 11th MCP tool `understand_media`:** sends zero-disk in-memory fMP4 clips together with USIE's measured prosody/timeline data to free **Gemini (`gemini-3.6-flash`)** or **OpenRouter Omni (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`)** + optional **Groq free Whisper**, returning structured JSON with **visible characters/objects/actions**, **exact Hindi/English transcript**, and **combined emotion/sarcasm cues** — automatically stored in SQLite memory for keyword search!
+- **`usie auth set gemini|openrouter|groq --from-clipboard` + `~/.config/usie/.env` auto-loader:** verifies keys before saving with `0600` permissions, never prints secrets, never writes keys into request URLs (`x-goog-api-key` header supports both new `AQ.` and legacy `AIza` keys).
 
 ## What's New in v0.2.0
 

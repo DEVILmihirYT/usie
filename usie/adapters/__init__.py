@@ -321,24 +321,28 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
 
 
 class GeminiAdapter:
-    """Optional Google AI Studio / Gemini native video+audio inlineData adapter."""
+    """Optional Google AI Studio / Gemini native video+audio inlineData adapter.
 
-    def __init__(self, model: str = "gemini-2.5-flash", api_key: Optional[str] = None) -> None:
+    Uses the `x-goog-api-key` header (supports both new `AQ.` keys and legacy `AIza` keys
+    without placing secrets in request URLs).
+    """
+
+    def __init__(self, model: str = "gemini-3.6-flash", api_key: Optional[str] = None) -> None:
         key = api_key or os.environ.get("GEMINI_API_KEY")
         if not key:
-            raise RuntimeError("GEMINI_API_KEY not set.")
+            raise RuntimeError("GEMINI_API_KEY not set. Save a free key in ~/.config/usie/.env or run `usie auth set gemini`.")
         self.model = model
         self.api_key = key
         self.capabilities = ["text", "image", "audio", "video"]
 
-    def ask(self, pack: PerceptionPack, max_tokens: int = 800, timeout_s: int = 90) -> dict:
+    def ask(self, pack: PerceptionPack, max_tokens: int = 1200, timeout_s: int = 90) -> dict:
         parts: list[dict] = [{"text": pack.prompt_text}]
         media = pack.clip or pack.audio_clip
         if media is not None:
             parts.append({"inlineData": {"mimeType": media.mime_type, "data": media.to_base64()}})
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         payload = {"contents": [{"parts": parts}], "generationConfig": {"maxOutputTokens": max_tokens}}
-        data = _post_json(url, payload, {}, timeout_s=timeout_s)
+        data = _post_json(url, payload, {"x-goog-api-key": self.api_key}, timeout_s=timeout_s)
         cands = data.get("candidates") or [{}]
         text_parts = ((cands[0].get("content") or {}).get("parts")) or []
         answer = "\n".join(p.get("text", "") for p in text_parts if "text" in p).strip()
@@ -457,3 +461,197 @@ def ask_video(
             tags=[f"model:{resp.get('model', 'unknown')}", f"transport:{resp.get('transport', 'unknown')}"],
         )
     return resp
+
+
+def _extract_json_block(text: str) -> Optional[dict]:
+    """Best-effort parse of JSON object from LLM text (handles markdown code fences)."""
+    raw = text.strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        i = raw.find("{")
+        j = raw.rfind("}")
+        if 0 <= i < j:
+            try:
+                obj = json.loads(raw[i : j + 1])
+                return obj if isinstance(obj, dict) else None
+            except json.JSONDecodeError:
+                return None
+    return None
+
+
+def understand_media(
+    engine: USIEEngine,
+    session_id: str,
+    provider: str = "auto",
+    model: Optional[str] = None,
+    start_ms: int = 0,
+    end_ms: Optional[int] = None,
+    chunk_ms: int = 20_000,
+    max_chunks: int = 3,
+    language: Optional[str] = None,
+    record: bool = True,
+    adapter_override: Optional[Any] = None,
+) -> dict:
+    """Deep multimodal understanding fusing:
+      1. Visuals (characters, objects, actions, on-screen text)
+      2. Exact speech transcript (Hindi / English / code-switched)
+      3. Tone, emotion & sarcasm cues combining visuals + words + USIE measured prosody!
+
+    Uses zero-disk in-memory fMP4/WAV clips sent to free-tier Gemini / OpenRouter Omni
+    (plus optional Groq Whisper ASR when GROQ_API_KEY is set). Stores structured scenes
+    in USIE SQLite memory with `source='ai'` provenance.
+    """
+    ov = engine.get_overview(session_id)
+    dur_ms = int(ov["media"]["duration_ms"] or 0)
+    s_ms = max(0, int(start_ms))
+    e_ms = int(end_ms) if end_ms is not None else dur_ms
+    if dur_ms > 0:
+        e_ms = min(e_ms, dur_ms)
+    if e_ms <= s_ms:
+        raise ValueError(f"Invalid window for understand_media: {s_ms}..{e_ms} ms")
+
+    chosen_provider = provider
+    adapter = adapter_override
+    groq: Optional[GroqWhisperAdapter] = None
+    if adapter is None:
+        if provider == "auto":
+            if os.environ.get("GEMINI_API_KEY"):
+                chosen_provider = "gemini"
+            elif os.environ.get("OPENROUTER_API_KEY"):
+                chosen_provider = "openrouter"
+            else:
+                raise RuntimeError(
+                    "No multimodal free API key configured. Save a working GEMINI_API_KEY "
+                    "(or OPENROUTER_API_KEY + optional GROQ_API_KEY) via `usie auth set gemini --from-clipboard` "
+                    "or ~/.config/usie/.env."
+                )
+        if chosen_provider == "gemini":
+            adapter = GeminiAdapter(model=model or "gemini-3.6-flash")
+        elif chosen_provider == "openrouter":
+            adapter = OpenRouterAdapter(model=model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
+            if os.environ.get("GROQ_API_KEY"):
+                groq = GroqWhisperAdapter()
+        else:
+            raise ValueError(f"Unsupported provider for understand_media: {chosen_provider}")
+
+    # Chunk across [s_ms, e_ms] with bounded chunk count (respects free-tier limits).
+    step = max(5000, min(int(chunk_ms), 25_000))
+    windows: list[tuple[int, int]] = []
+    cur = s_ms
+    while cur < e_ms and len(windows) < max(1, int(max_chunks)):
+        nxt = min(e_ms, cur + step)
+        windows.append((cur, nxt))
+        cur = nxt
+
+    scene_results: list[dict] = []
+    all_transcripts: list[str] = []
+    raw_answers: list[str] = []
+    used_limitations: list[str] = []
+
+    for w0, w1 in windows:
+        whisper_text = ""
+        if groq is not None and ov["media"]["has_audio"]:
+            try:
+                wav = engine.get_media_clip(session_id, w0, w1, mode="audio", fmt="wav", max_bytes=1_800_000)
+                tr = groq.transcribe_wav(wav, language=language)
+                whisper_text = str(tr.get("text") or "").strip()
+            except Exception as exc:
+                used_limitations.append(f"groq_asr_skipped:{type(exc).__name__}")
+
+        prompt = (
+            "Analyze the attached video/audio clip together with the USIE measured prosody/timeline data. "
+            "Combine (1) visuals (characters, objects, actions, on-screen text), (2) exact spoken words "
+            "(Hindi/English/code-switched), and (3) USIE acoustic prosody (pitch, energy, pauses, BGM overlap) "
+            "to infer likely emotion, humor, or sarcasm carefully (state confidence and uncertainty honestly!). "
+            "Respond with STRICT JSON only using this schema:\n"
+            "{\n"
+            f'  "window_ms": [{w0}, {w1}],\n'
+            '  "summary": "short 1-2 sentence summary",\n'
+            '  "characters_and_objects": ["list of visible characters/objects/settings"],\n'
+            '  "actions": ["key timestamped actions"],\n'
+            '  "spoken_text": "exact words spoken in original language (empty if none)",\n'
+            '  "language": "hi|en|hi-en|none|other",\n'
+            '  "emotion_and_sarcasm": {\n'
+            '    "label": "calm|excited|angry|sad|tense|humorous|sarcastic|neutral|mixed|uncertain",\n'
+            '    "is_sarcastic_likely": false,\n'
+            '    "confidence": 0.0,\n'
+            '    "evidence": "tie visual + spoken words + USIE vocal tone cues together"\n'
+            '  },\n'
+            '  "uncertainties": ["anything unclear or unverified"]\n'
+            "}"
+        )
+        if whisper_text:
+            prompt += f"\n\nVERIFIED WHISPER ASR TRANSCRIPT FOR THIS WINDOW:\n{whisper_text}"
+
+        pack = build_perception_pack(
+            engine,
+            session_id=session_id,
+            question=prompt,
+            capabilities=getattr(adapter, "capabilities", ["text", "image", "audio", "video"]),
+            start_ms=w0,
+            end_ms=w1,
+            max_bins=16,
+            max_events=20,
+            max_dim=360,
+            max_bytes=1_500_000,
+        )
+        resp = adapter.ask(pack)
+        ans = str(resp.get("answer") or "").strip()
+        raw_answers.append(ans)
+        used_limitations.extend(resp.get("limitations") or [])
+        parsed = _extract_json_block(ans)
+        if parsed is None:
+            parsed = {
+                "window_ms": [w0, w1],
+                "summary": ans[:400],
+                "spoken_text": whisper_text,
+                "raw_unparsed": True,
+            }
+        elif whisper_text and not parsed.get("spoken_text"):
+            parsed["spoken_text"] = whisper_text
+        scene_results.append(parsed)
+        if parsed.get("spoken_text"):
+            all_transcripts.append(f"[{w0/1000:.1f}s-{w1/1000:.1f}s] {parsed['spoken_text']}")
+
+        if record:
+            emo = (parsed.get("emotion_and_sarcasm") or {}) if isinstance(parsed.get("emotion_and_sarcasm"), dict) else {}
+            obs_parts = [f"Scene: {parsed.get('summary', '')[:300]}"]
+            if parsed.get("characters_and_objects"):
+                obs_parts.append("Entities: " + ", ".join(str(x) for x in parsed["characters_and_objects"][:8]))
+            if parsed.get("spoken_text"):
+                obs_parts.append(f"Words: {str(parsed['spoken_text'])[:350]}")
+            if emo.get("label"):
+                obs_parts.append(
+                    f"Tone/Emotion: {emo['label']} (sarcasm={emo.get('is_sarcastic_likely', False)}, conf={emo.get('confidence', 0.0)})"
+                )
+            engine.record_observation(
+                session_id=session_id,
+                start_ms=w0,
+                end_ms=w1,
+                observation=" | ".join(obs_parts),
+                source="ai",
+                confidence=float(emo.get("confidence", 0.65) or 0.65),
+                tags=["understand", f"provider:{chosen_provider}", f"model:{getattr(adapter, 'model', 'unknown')}"],
+            )
+
+    if e_ms > windows[-1][1]:
+        used_limitations.append(f"capped_to_first_{len(windows)}_chunks_of_{step}ms_up_to_{windows[-1][1]}ms")
+
+    return {
+        "session_id": session_id,
+        "provider": chosen_provider,
+        "model": getattr(adapter, "model", "unknown"),
+        "windows_analyzed": len(windows),
+        "transcript": "\n".join(all_transcripts),
+        "scenes": scene_results,
+        "limitations": list(dict.fromkeys(used_limitations)),
+    }

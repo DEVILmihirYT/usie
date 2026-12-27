@@ -67,6 +67,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "find_moments",
             "find_similar_moments",
             "record_observation",
+            "understand_media",
             "query_memory",
         ]
 
