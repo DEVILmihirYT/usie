@@ -114,6 +114,7 @@ def build_perception_pack(
     max_dim: int = 360,
     max_bytes: int = 1_500_000,
     clip_fps: Optional[float] = None,
+    include_prior_observations: bool = True,
 ) -> PerceptionPack:
     """Build a token-bounded multimodal context pack tailored to model capabilities."""
     caps = list(capabilities or ["text"])
@@ -154,7 +155,7 @@ def build_perception_pack(
         chosen_idx = sorted(i for i, _ in ranked[:max_events])
         all_events = [all_events[i] for i in chosen_idx]
 
-    mem = engine.query_memory(session_id, start_ms=s_ms, end_ms=e_ms or None, limit=15)
+    mem = engine.query_memory(session_id, start_ms=s_ms, end_ms=e_ms or None, limit=15) if include_prior_observations else {"observations": []}
 
     structured = {
         "session_id": session_id,
@@ -696,6 +697,7 @@ def understand_media(
             max_events=20,
             max_dim=360,
             max_bytes=1_500_000,
+            include_prior_observations=False,
         )
         resp = adapter.ask(pack)
         ans = str(resp.get("answer") or "").strip()

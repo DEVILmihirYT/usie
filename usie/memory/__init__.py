@@ -356,10 +356,10 @@ class MemoryStore:
             where = ["session_id=?"]
             params: list = [session_id]
             if start_ms is not None:
-                where.append("COALESCE(end_ms, start_ms)>=?")
+                where.append("COALESCE(end_ms, start_ms)>?")
                 params.append(int(start_ms))
             if end_ms is not None:
-                where.append("start_ms<=?")
+                where.append("start_ms<?")
                 params.append(int(end_ms))
             if source:
                 where.append("source=?")
