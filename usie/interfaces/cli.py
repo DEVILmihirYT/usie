@@ -346,7 +346,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         if provider == "openrouter":
             adapter = OpenRouterAdapter(model=args.model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
         elif provider == "gemini":
-            adapter = GeminiAdapter(model=args.model or "gemini-3.6-flash")
+            adapter = GeminiAdapter(model=args.model or "gemini-3.5-flash-lite")
         elif provider == "opencode":
             adapter = OpenCodeCLIAdapter(model=args.model or "opencode/deepseek-v4.1-flash-free")
         elif provider == "openai-compat":

@@ -324,10 +324,18 @@ class GeminiAdapter:
     """Optional Google AI Studio / Gemini native video+audio inlineData adapter.
 
     Uses the `x-goog-api-key` header (supports both new `AQ.` keys and legacy `AIza` keys
-    without placing secrets in request URLs).
+    without placing secrets in request URLs). Automatically rotates to fallback Flash
+    models on temporary HTTP 503/429 spikes or timeouts when using the default model.
     """
 
-    def __init__(self, model: str = "gemini-3.6-flash", api_key: Optional[str] = None) -> None:
+    DEFAULT_FALLBACKS = (
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
+        "gemini-omni-1.2-flash",
+    )
+
+    def __init__(self, model: str = "gemini-3.5-flash-lite", api_key: Optional[str] = None) -> None:
         key = api_key or os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("GEMINI_API_KEY not set. Save a free key in ~/.config/usie/.env or run `usie auth set gemini`.")
@@ -335,24 +343,40 @@ class GeminiAdapter:
         self.api_key = key
         self.capabilities = ["text", "image", "audio", "video"]
 
-    def ask(self, pack: PerceptionPack, max_tokens: int = 1200, timeout_s: int = 90) -> dict:
+    def ask(self, pack: PerceptionPack, max_tokens: int = 1200, timeout_s: int = 75) -> dict:
         parts: list[dict] = [{"text": pack.prompt_text}]
         media = pack.clip or pack.audio_clip
         if media is not None:
             parts.append({"inlineData": {"mimeType": media.mime_type, "data": media.to_base64()}})
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        candidates = [self.model] + [m for m in self.DEFAULT_FALLBACKS if m != self.model]
         payload = {"contents": [{"parts": parts}], "generationConfig": {"maxOutputTokens": max_tokens}}
-        data = _post_json(url, payload, {"x-goog-api-key": self.api_key}, timeout_s=timeout_s)
-        cands = data.get("candidates") or [{}]
-        text_parts = ((cands[0].get("content") or {}).get("parts")) or []
-        answer = "\n".join(p.get("text", "") for p in text_parts if "text" in p).strip()
-        return {
-            "provider": "gemini",
-            "model": self.model,
-            "transport": pack.transport,
-            "answer": answer,
-            "limitations": pack.limitations,
-        }
+        last_err: Optional[Exception] = None
+        for idx, mdl in enumerate(candidates):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+            try:
+                data = _post_json(url, payload, {"x-goog-api-key": self.api_key}, timeout_s=timeout_s)
+                cands = data.get("candidates") or [{}]
+                text_parts = ((cands[0].get("content") or {}).get("parts")) or []
+                answer = "\n".join(p.get("text", "") for p in text_parts if "text" in p).strip()
+                lims = list(pack.limitations)
+                if idx > 0:
+                    lims.append(f"gemini_fallback_used:{self.model}->{mdl}")
+                return {
+                    "provider": "gemini",
+                    "model": mdl,
+                    "transport": pack.transport,
+                    "answer": answer,
+                    "limitations": lims,
+                }
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc)
+                # Retry next Flash model only on transient demand/rate/timeout issues.
+                if any(tok in msg for tok in ("HTTP 503", "HTTP 429", "HTTP 500", "timed out", "UNAVAILABLE")):
+                    continue
+                raise
+        assert last_err is not None
+        raise last_err
 
 
 class GroqWhisperAdapter:
@@ -554,7 +578,7 @@ def understand_media(
                     "local_fallback_available": True,
                 }
         if chosen_provider == "gemini":
-            adapter = GeminiAdapter(model=model or "gemini-3.6-flash")
+            adapter = GeminiAdapter(model=model or "gemini-3.5-flash-lite")
         elif chosen_provider == "openrouter":
             adapter = OpenRouterAdapter(model=model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
             if os.environ.get("GROQ_API_KEY"):

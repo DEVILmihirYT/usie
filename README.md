@@ -186,7 +186,7 @@ Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API
 
 ## What's New in v0.3.0
 
-- **`usie understand` + 11th MCP tool `understand_media`:** sends zero-disk in-memory fMP4 clips together with USIE's measured prosody/timeline data to free **Gemini (`gemini-3.6-flash`)** or **OpenRouter Omni (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`)** + optional **Groq free Whisper**, returning structured JSON with **visible characters/objects/actions**, **exact Hindi/English transcript**, and **combined emotion/sarcasm cues** — automatically stored in SQLite memory for keyword search!
+- **`usie understand` + 11th MCP tool `understand_media`:** sends zero-disk in-memory fMP4 clips together with USIE's measured prosody/timeline data to free **Gemini (`gemini-3.5-flash-lite` default, auto-fallback on 503/429/timeout to `3.6-flash`, `3.8-flash`, `omni-1.2-flash`)** or **OpenRouter Omni (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`)** + optional **Groq free Whisper**, returning structured JSON with **visible characters/objects/actions**, **exact Hindi/English transcript**, and **combined emotion/sarcasm cues** — automatically stored in SQLite memory for keyword search!
 - **`usie auth set gemini|openrouter|groq --from-clipboard` + `~/.config/usie/.env` auto-loader:** verifies keys before saving with `0600` permissions, never prints secrets, never writes keys into request URLs (`x-goog-api-key` header supports both new `AQ.` and legacy `AIza` keys).
 
 ## What's New in v0.2.0
