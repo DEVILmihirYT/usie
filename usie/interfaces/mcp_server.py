@@ -385,7 +385,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.5.0"},
+                            "serverInfo": {"name": "usie", "version": "0.5.1"},
                         },
                     })
                 elif method == "ping":

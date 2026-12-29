@@ -114,6 +114,26 @@ def test_l5_live_session_and_security_uri_and_bidi_payload(tmp_path: Path) -> No
     assert res.gate_stats["triggers_fired"] < res.gate_stats["frames_seen"]
     assert list(work.rglob("*.jpg")) == [] and list(work.rglob("*.png")) == []
 
+    # Empty gate must report 0.0 saved ratio (never misleading 1.0 on failed streams).
+    empty_stats = SmartChangeGate().stats(duration_ms=8000)
+    assert empty_stats["calls_saved_ratio"] == 0.0 and empty_stats["estimated_blind_1s_calls"] == 0
+
+    # Video-only local file must succeed without audio pipe failure.
+    vo_mp4 = tmp_path / "video_only.mp4"
+    rv = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=green:s=160x90:r=10:d=2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            str(vo_mp4),
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert rv.returncode == 0, rv.stderr.decode()
+    vo_res = run_live_session(resolve_stream_source(str(vo_mp4)), max_seconds=6.0, fps=5.0)
+    assert vo_res.gate_stats["frames_seen"] >= 5 and vo_res.warnings == []
+
     # BidiGenerateContent wire payload check.
     gc = LiveGeminiClient(api_key="AQ.dummy_test_key_1234567890")
     setup = gc.build_setup_message()

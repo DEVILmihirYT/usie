@@ -308,6 +308,14 @@ class SmartChangeGate:
         )
 
     def stats(self, duration_ms: int = 0) -> dict:
+        if self.frames_seen == 0 and self.triggers_fired == 0:
+            return {
+                "frames_seen": 0,
+                "triggers_fired": 0,
+                "pan_frames_suppressed": self.pan_frames_suppressed,
+                "estimated_blind_1s_calls": 0,
+                "calls_saved_ratio": 0.0,
+            }
         blind_1s = max(1, int(round(duration_ms / 1000.0))) if duration_ms > 0 else max(1, self.frames_seen)
         saved = max(0.0, 1.0 - (self.triggers_fired / float(blind_1s))) if blind_1s > 0 else 0.0
         return {

@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Deque, Optional
 
 import numpy as np
@@ -278,6 +278,26 @@ class LiveStreamResult:
         }
 
 
+def _probe_local_has_audio(path: str) -> bool:
+    """Fast local audio-stream presence check so video-only files skip pipe:N."""
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "a:0",
+                "-show_entries", "stream=codec_type",
+                "-of", "csv=p=0",
+                path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return r.returncode == 0 and bool(r.stdout.strip())
+    except Exception:
+        return True
+
+
 def run_live_session(
     target: StreamTarget,
     max_seconds: float = 30.0,
@@ -289,6 +309,7 @@ def run_live_session(
     stall_timeout_s: float = 8.0,
     on_trigger: Optional[Callable[[dict], Optional[dict]]] = None,
     max_triggers: int = 25,
+    _allow_audio_retry: bool = True,
 ) -> LiveStreamResult:
     """Stream video + audio + captions continuously in memory with SmartChangeGate.
 
@@ -325,21 +346,26 @@ def run_live_session(
             warnings=warnings,
         )
 
+    if target.source_type == "local_file" and target.has_audio:
+        if not _probe_local_has_audio(target.stream_url):
+            target = replace(target, has_audio=False)
+
     gate = SmartChangeGate(config=gate_config)
     r_aud, w_aud = os.pipe()
     cmd = build_live_ffmpeg_cmd(
-        target, out_w=out_w, out_h=out_h, fps=fps, audio_sr=audio_sr, audio_fd=w_aud, has_audio=target.has_audio
+        target, out_w=out_w, out_h=out_h, fps=fps, audio_sr=audio_sr, audio_fd=w_aud if target.has_audio else None, has_audio=target.has_audio
     )
     env = os.environ.copy()
     env.setdefault("OMP_NUM_THREADS", "1")
 
+    pass_fds = (w_aud,) if target.has_audio else ()
     try:
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
-            pass_fds=(w_aud,),
+            pass_fds=pass_fds,
             env=env,
             start_new_session=True,
         )
@@ -491,10 +517,38 @@ def run_live_session(
                     pass
 
     elapsed = time.monotonic() - t0
+    err_all = " | ".join(list(err_tail))
+    err_joined = " | ".join(list(err_tail)[-5:])
+    if (
+        _allow_audio_retry
+        and target.has_audio
+        and gate.frames_seen == 0
+        and "does not contain any stream" in err_all
+    ):
+        return run_live_session(
+            replace(target, has_audio=False),
+            max_seconds=max_seconds,
+            fps=fps,
+            out_w=out_w,
+            out_h=out_h,
+            audio_sr=audio_sr,
+            gate_config=gate_config,
+            stall_timeout_s=stall_timeout_s,
+            on_trigger=on_trigger,
+            max_triggers=max_triggers,
+            _allow_audio_retry=False,
+        )
     if frame_dropped[0] > 0:
         warnings.append(f"backpressure_dropped_stale_frames:{frame_dropped[0]}")
-    if proc.returncode not in (0, None, -15, -9, 255) and not events:
-        warnings.append("ffmpeg_err:" + " | ".join(list(err_tail)[-3:])[:250])
+    if gate.frames_seen == 0 and err_joined:
+        if "403 Forbidden" in err_all:
+            if target.source_type == "youtube_live":
+                warnings.append("youtube_cdn_403_forbidden_requires_yt_dlp")
+            else:
+                warnings.append("http_403_forbidden")
+        warnings.append("ffmpeg_err:" + err_joined[:250])
+    elif proc.returncode not in (0, None, -15, -9, 255) and not events:
+        warnings.append("ffmpeg_err:" + err_joined[:250])
 
     return LiveStreamResult(
         source=target.to_dict(),
