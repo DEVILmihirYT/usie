@@ -30,7 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
-from ..live import raj_raja_watch, resolve_stream_source, run_live_session, watch_any_video
+from ..live import resolve_stream_source, run_live_session, watch_any_video, watch_visual_atlas
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -220,8 +220,8 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "raj_raja_watch",
-        "description": "Raj-Raja Mode (zero disk .jpg/.png files!): Raj (USIE) streams the FULL 0:00->end video in RAM, packs ONE crisp chronological visual Atlas image + synced audio energy strip (returned directly as an MCP `type: image` block so Antigravity/Claude Code/Codex see the whole video with their own vision!), and adds exact timestamped Hindi/English words via Groq Whisper 4-key auto-fallback (if configured).",
+        "name": "watch_visual_atlas",
+        "description": "Visual Atlas Mode (zero disk .jpg/.png files!): streams the FULL 0:00->end video in RAM, packs ONE crisp chronological visual Atlas image + synced audio energy strip (returned directly as an MCP `type: image` block so Antigravity/Claude Code/Codex see the whole video with their own vision!), and adds exact timestamped Hindi/English words via Groq Whisper 4-key auto-fallback (if configured).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -364,8 +364,8 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             provider=str(args.get("provider", "auto")),
             question=args.get("question"),
         )
-    if name == "raj_raja_watch":
-        return raj_raja_watch(
+    if name == "watch_visual_atlas":
+        return watch_visual_atlas(
             source=args["source"],
             tiles=int(args.get("tiles", 16)),
             max_seconds=float(args.get("max_seconds", 120.0)),
@@ -442,7 +442,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.8.0"},
+                            "serverInfo": {"name": "usie", "version": "0.8.1"},
                         },
                     })
                 elif method == "ping":

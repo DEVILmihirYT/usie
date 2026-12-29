@@ -1,6 +1,6 @@
 ---
 name: usie
-description: Universal zero-disk-frame video+audio perception engine (CLI + 14-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Supports 4-key Groq Whisper fallback (`usie auth setup-groq`), `custom` platform URL+key (`usie auth set custom`), and Raj-Raja in-memory Atlas MCP mode (`raj_raja_watch`).
+description: Universal zero-disk-frame video+audio perception engine (CLI + 14-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Supports 4-key Groq Whisper fallback (`usie auth setup-groq`), `custom` platform URL+key (`usie auth set custom`), and in-memory Visual Atlas MCP mode (`watch_visual_atlas`).
 ---
 
 # USIE Skill
@@ -15,7 +15,7 @@ description: Universal zero-disk-frame video+audio perception engine (CLI + 14-t
    - If the user says **skip**, proceed immediately with local zero-key analysis below.
 
 ## Workflow
-- **Raj-Raja Mode (host AI sees full video with its own vision + 4-key Groq words, 0 disk frames):** MCP `raj_raja_watch` (or CLI `usie raj-raja "<url-or-file>"`).
+- **Visual Atlas Mode (host AI sees full video with its own vision + 4-key Groq words, 0 disk frames):** MCP `watch_visual_atlas` (or CLI `usie atlas "<url-or-file>"`).
 - **Setup 4 free Groq keys (auto-fallback) or custom URL+key:** `usie auth setup-groq` / `usie auth set custom` (hidden terminal input — never paste keys in chat!).
 - **Universal (any video — YouTube Live/VOD/Shorts, Instagram public, WhatsApp/downloaded local files, HLS/RTSP/RTMP):** `usie watch "<url-or-file>"` (or MCP `watch_any_video`).
 - Deep chunked local memory (`brain_ready: true`): `usie understand --path "<media-file>"` (or MCP `understand_media`), then `usie query_memory` / `overview` / `find`.

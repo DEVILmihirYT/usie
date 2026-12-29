@@ -34,7 +34,7 @@ from ..core.config import (
     validate_custom_base_url,
 )
 from ..core.engine import USIEEngine
-from ..live import LiveGeminiClient, raj_raja_watch, resolve_stream_source, run_live_session, watch_any_video
+from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, watch_any_video, watch_visual_atlas
 from .mcp_server import serve_stdio
 
 
@@ -74,7 +74,7 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     if has_gemini or has_or or has_custom:
         brain_mode = "full_av"
     elif has_groq:
-        brain_mode = "raj_raja_words_plus_atlas"
+        brain_mode = "atlas_plus_groq_words"
     else:
         brain_mode = "none"
 
@@ -524,8 +524,8 @@ def _cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_raj_raja(args: argparse.Namespace) -> int:
-    out = raj_raja_watch(
+def _cmd_atlas(args: argparse.Namespace) -> int:
+    out = watch_visual_atlas(
         source=args.source,
         tiles=args.tiles,
         max_seconds=args.seconds,
@@ -722,7 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
     pwt.add_argument("--model", default=None)
     pwt.add_argument("--question", default=None)
 
-    prr = sub.add_parser("raj-raja", help="Raj-Raja Mode: in-memory full-timeline Atlas + 4-key Groq Whisper transcript (zero disk frames)")
+    prr = sub.add_parser("atlas", help="Visual Atlas Mode: in-memory full-timeline Atlas + 4-key Groq Whisper transcript (zero disk frames)")
     prr.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
     prr.add_argument("--tiles", type=int, default=16, help="Full-timeline tiles in Atlas (4-24)")
     prr.add_argument("--seconds", type=float, default=120.0, help="Max duration for live streams")
@@ -759,7 +759,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "youtube-info": _cmd_youtube_info,
         "live": _cmd_live,
         "watch": _cmd_watch,
-        "raj-raja": _cmd_raj_raja,
+        "atlas": _cmd_atlas,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

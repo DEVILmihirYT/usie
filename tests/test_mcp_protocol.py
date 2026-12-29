@@ -70,7 +70,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "understand_media",
             "watch_live_stream",
             "watch_any_video",
-            "raj_raja_watch",
+            "watch_visual_atlas",
             "query_memory",
         ]
 
@@ -100,7 +100,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
         qm = call(14, "query_memory", {"session_id": sid, "query": "bars"})
         assert len(qm["observations"]) == 1
 
-        rr_resp = rpc(16, "tools/call", {"name": "raj_raja_watch", "arguments": {"source": str(mp4), "tiles": 6}})
+        rr_resp = rpc(16, "tools/call", {"name": "watch_visual_atlas", "arguments": {"source": str(mp4), "tiles": 6}})
         assert rr_resp["result"]["isError"] is False, rr_resp
         rr_blocks = rr_resp["result"]["content"]
         assert len(rr_blocks) == 2

@@ -1,4 +1,4 @@
-"""Raj-Raja Mode (`raj_raja_watch`): in-memory full-timeline visual Atlas + Groq 4-key Whisper
+"""Visual Atlas Mode (`watch_visual_atlas`): in-memory full-timeline visual Atlas + Groq 4-key Whisper
 + measured USIE voice clues -> handed straight to the host AI agent (Antigravity, Claude Code,
 Codex, OpenCode) via MCP `image` + `text` content blocks.
 
@@ -198,14 +198,14 @@ def build_delta_atlas_memory(
     return data, meta
 
 
-def raj_raja_watch(
+def watch_visual_atlas(
     source: str,
     tiles: int = 16,
     max_seconds: float = 120.0,
     language: Optional[str] = None,
     include_image_base64: bool = True,
 ) -> dict[str, Any]:
-    """Raj (USIE) prepares the FULL video visually + audibly in memory for Raja (host AI agent).
+    """Build a full-timeline in-memory visual + audio Atlas for the host AI agent.
 
     - Visuals: ONE crisp in-memory JPEG chronological Atlas covering 0:00->end + synced audio bar strip
       (returned as a native MCP `type: "image"` block so Antigravity/Claude Code/Codex see it directly!).
@@ -216,7 +216,7 @@ def raj_raja_watch(
     if not target.stream_url:
         return {
             "ok": False,
-            "mode": "raj_raja_atlas",
+            "mode": "visual_atlas",
             "source": target.to_dict(),
             "error": "no_playable_stream_url",
             "zero_disk_frames": True,
@@ -245,7 +245,7 @@ def raj_raja_watch(
     if not frames:
         return {
             "ok": False,
-            "mode": "raj_raja_atlas",
+            "mode": "visual_atlas",
             "source": target.to_dict(),
             "error": "stream_produced_zero_frames",
             "zero_disk_frames": True,
@@ -289,7 +289,7 @@ def raj_raja_watch(
     bars = _compute_waveform_bars(wav_clip, num_bars=12)
     payload: dict[str, Any] = {
         "ok": True,
-        "mode": "raj_raja_atlas",
+        "mode": "visual_atlas",
         "source": target.to_dict(),
         "duration_s": round(est_dur_s, 2),
         "covered_range_s": [0.0, round(est_dur_s, 2)],
@@ -299,10 +299,10 @@ def raj_raja_watch(
         "groq_whisper": groq_info,
         "audio_energy_timeline": [round(float(x), 2) for x in bars],
         "host_instructions": (
-            "RAJ (USIE) prepared the attached full-timeline visual Atlas (0:00 -> end, zero disk files) "
-            "plus exact Groq Whisper transcript and audio energy strip. As RAJA (the host AI), use your "
-            "own vision to identify characters, objects, expressions, and on-screen text, and fuse them "
-            "with the transcript to explain the FULL video accurately."
+            "USIE prepared the attached full-timeline visual Atlas (0:00 -> end, zero disk files) "
+            "plus exact Groq Whisper transcript and audio energy strip. Use your own vision to "
+            "identify characters, objects, expressions, and on-screen text, and fuse them with "
+            "the transcript to explain the FULL video accurately."
         ),
         "warnings": warnings,
         "zero_disk_frames": True,

@@ -668,10 +668,10 @@ def understand_media(
                         "`usie auth setup-groq` (up to 4 free Groq keys with auto-fallback) OR "
                         "`usie auth set gemini` (all-in-one, free at https://aistudio.google.com) OR "
                         "`usie auth set custom` (bring your own platform URL + API key) OR "
-                        "`usie auth set openrouter`. Or use zero-key `raj_raja_watch` visual Atlas mode."
+                        "`usie auth set openrouter`. Or use zero-key `watch_visual_atlas` visual Atlas mode."
                     ),
                     "free_options": [
-                        {"provider": "groq", "capabilities": "exact Hindi/English words (4-key auto-fallback) + Raj-Raja visual Atlas", "command": "usie auth setup-groq", "url": "https://console.groq.com"},
+                        {"provider": "groq", "capabilities": "exact Hindi/English words (4-key auto-fallback) + visual Atlas", "command": "usie auth setup-groq", "url": "https://console.groq.com"},
                         {"provider": "gemini", "capabilities": "characters + exact words + emotion/sarcasm", "command": "usie auth set gemini", "url": "https://aistudio.google.com"},
                         {"provider": "custom", "capabilities": "bring any custom platform URL + API key", "command": "usie auth set custom", "url": None},
                         {"provider": "openrouter", "capabilities": "free Omni video+audio models", "command": "usie auth set openrouter", "url": "https://openrouter.ai/keys"},
