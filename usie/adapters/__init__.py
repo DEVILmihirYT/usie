@@ -487,6 +487,8 @@ class GroqWhisperAdapter:
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": "usie/0.10.1",
+                "Accept": "application/json",
             },
             method="POST",
         )
