@@ -25,6 +25,7 @@ from ..adapters import (
 )
 from ..core.config import USER_ENV_PATH, load_user_env
 from ..core.engine import USIEEngine
+from ..live import LiveGeminiClient, resolve_stream_source, run_live_session
 from .mcp_server import serve_stdio
 
 
@@ -77,6 +78,9 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         "brain_ready": bool(brain_providers),
         "brain_mode": brain_mode,
         "brain_providers": brain_providers,
+        "live_streaming_ready": bool(shutil.which("ffmpeg")),
+        "yt_dlp_installed": bool(shutil.which("yt-dlp")),
+        "aiohttp_websocket_ready": bool(__import__("importlib.util").util.find_spec("aiohttp")),
         "setup_hint": None if brain_providers else (
             "Ask the user IMMEDIATELY for a FREE Gemini API key (all-in-one: https://aistudio.google.com) "
             "or FREE Groq API key (exact words: https://console.groq.com). Have them run "
@@ -402,6 +406,35 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
             eng.close()
 
 
+def _cmd_youtube_info(args: argparse.Namespace) -> int:
+    target = resolve_stream_source(args.url)
+    out = target.to_dict()
+    if args.captions and target.caption_url:
+        from ..live.sources import fetch_youtube_captions
+        caps = fetch_youtube_captions(target.caption_url)
+        out["caption_count"] = len(caps)
+        out["caption_preview"] = caps[:8]
+    _print_json(out)
+    return 0
+
+
+def _cmd_live(args: argparse.Namespace) -> int:
+    target = resolve_stream_source(args.source)
+    bidi_probe = None
+    if args.mode == "bidi":
+        import asyncio
+        import numpy as np
+        client = LiveGeminiClient(model=args.model or "models/gemini-live-1")
+        # Probe WebSocket handshake + short silence chunk (falls back cleanly if unavailable).
+        bidi_probe = asyncio.run(client.probe_and_stream([np.zeros(1600, dtype=np.float32)]))
+    res = run_live_session(target, max_seconds=args.seconds, fps=args.fps, max_triggers=args.max_triggers)
+    data = res.to_dict()
+    if bidi_probe is not None:
+        data["bidi_probe"] = bidi_probe
+    _print_json(data)
+    return 0
+
+
 def _cmd_models(_args: argparse.Namespace) -> int:
     _print_json(FREE_MODEL_CATALOG)
     return 0
@@ -531,6 +564,18 @@ def build_parser() -> argparse.ArgumentParser:
     pask.add_argument("--end-ms", type=int, default=None)
     pask.add_argument("--no-record", action="store_true")
 
+    pyti = sub.add_parser("youtube-info", help="Inspect public YouTube Live/VOD metadata, HLS, and captions without downloading")
+    pyti.add_argument("url")
+    pyti.add_argument("--captions", action="store_true")
+
+    plv = sub.add_parser("live", help="Watch a live video stream or YouTube Live with zero downloads and smart change-gating")
+    plv.add_argument("source", help="https://...m3u8, rtsp://, rtmp://, YouTube URL, or local file")
+    plv.add_argument("--seconds", type=float, default=20.0)
+    plv.add_argument("--fps", type=float, default=5.0)
+    plv.add_argument("--max-triggers", type=int, default=25)
+    plv.add_argument("--mode", default="gated", choices=["gated", "bidi"])
+    plv.add_argument("--model", default=None)
+
     pbm = sub.add_parser("benchmark", help="Benchmark single-decode speed, RSS, caching, and zero-disk invariant")
     pbm.add_argument("path")
     pbm.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
@@ -559,6 +604,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         "similar": _cmd_similar,
         "understand": _cmd_understand,
         "auth": _cmd_auth,
+        "youtube-info": _cmd_youtube_info,
+        "live": _cmd_live,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

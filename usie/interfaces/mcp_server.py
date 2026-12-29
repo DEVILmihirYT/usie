@@ -30,6 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
+from ..live import resolve_stream_source, run_live_session
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -185,6 +186,20 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "watch_live_stream",
+        "description": "Monitor a live video stream (HLS/RTSP/RTMP/HTTP), YouTube Live URL, or local stream continuously in memory with ZERO downloads and ZERO JPG/PNG frame files. Uses FFT phase-correlation smart change-gating (skips redundant camera-pan frames, catches text popups & audio spikes) + deduplicated caption ring buffer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "YouTube Live/VOD URL, https://...m3u8, rtsp://, rtmp://, or local file."},
+                "max_seconds": {"type": "number", "default": 20.0, "minimum": 1.0, "maximum": 120.0},
+                "fps": {"type": "number", "default": 5.0, "minimum": 1.0, "maximum": 10.0},
+                "max_triggers": {"type": "integer", "default": 25, "minimum": 1, "maximum": 100},
+            },
+            "required": ["source"],
+        },
+    },
+    {
         "name": "query_memory",
         "description": "Retrieve prior observations and measured events matching keywords or a time range, with provenance and timestamps.",
         "inputSchema": {
@@ -291,6 +306,15 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             max_chunks=int(args.get("max_chunks", 3)),
             language=args.get("language"),
         )
+    if name == "watch_live_stream":
+        target = resolve_stream_source(args["source"])
+        res = run_live_session(
+            target,
+            max_seconds=min(float(args.get("max_seconds", 20.0)), 120.0),
+            fps=min(float(args.get("fps", 5.0)), 10.0),
+            max_triggers=int(args.get("max_triggers", 25)),
+        )
+        return res.to_dict()
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -361,7 +385,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.4.0"},
+                            "serverInfo": {"name": "usie", "version": "0.5.0"},
                         },
                     })
                 elif method == "ping":

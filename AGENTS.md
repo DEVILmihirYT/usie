@@ -14,5 +14,6 @@ When the user hands you USIE, installs this repo, or asks you to analyze a video
    - **Skip option:** If the user explicitly chooses to skip, immediately run local zero-key analysis (`usie open`, `overview`, `scan`, `affect`, `find`, `similar`).
 4. **If `brain_ready` is `true`:**
    - Run `usie understand --path "<video>"` (or MCP tool `understand_media`) for full zero-disk-frame visual + transcript + emotion/sarcasm memory!
+   - For **live streams / YouTube Live / zero-download watching:** run `usie live "<url>"` or `usie youtube-info "<url>" --captions` (or MCP tool `watch_live_stream`).
    - Use `usie open`, `overview`, `scan`, `inspect`, `affect`, `find`, `similar`, and `query_memory` for timestamped evidence.
 5. Always cite exact timestamps, distinguish measured cues from inference, keep `valence` uninferred in local-only mode, surface `limitations`, and never write `.jpg`/`.png` frame folders.

@@ -1,6 +1,6 @@
 # USIE — Universal Sensory Intelligence Engine
 
-Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, **multimodal `understand` fusion** (characters + exact Hindi/English words + emotion/sarcasm via free Gemini / OpenRouter Omni + optional Groq Whisper), and a **zero-dependency 11-tool stdio MCP server** — runs on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no paid APIs required**.
+Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, **multimodal `understand` fusion** (characters + exact Hindi/English words + emotion/sarcasm via free Gemini / OpenRouter Omni + optional Groq Whisper), **zero-download live streaming & YouTube Live** (FFT phase-correlation change-gate + caption sync + optional Gemini Live `BidiGenerateContent` client), and a **zero-dependency 12-tool stdio MCP server** — runs on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no paid APIs required**.
 
 > Built as the next step beyond static frame extractors like [`video-eye`](https://github.com/DEVILmihirYT/video-eye): inspired by agentic `video_read` and native multimodal perception workflows, redesigned from first principles for bounded memory, zero extracted `.jpg`/`.png` frame files, and honest evidence-based prosody cues.
 
@@ -44,12 +44,13 @@ Local media (MP4 / MOV / WebM / MKV / WAV / OGG)
                                                          │
                  ┌───────────────────────────────────────┴───────────────────────────┐
                  ▼                                                                   ▼
-      11-Tool Stdio MCP Server                                           Universal AI Adapters
+      12-Tool Stdio MCP Server                                           Universal AI Adapters
       (zero SDK deps, fd-1 isolated)                                     - Native Omni (fMP4+audio)
       open_media · get_overview · scan_timeline                          - Native Video VL + affect
       inspect_window · get_audio_affect · find_moments                   - Text-only LLMs (full-arc
       find_similar_moments · get_media_clip_info                           sampled timeline + events)
-      record_observation · understand_media · query_memory
+      record_observation · understand_media
+      watch_live_stream · query_memory
 ```
 
 ---
@@ -122,13 +123,19 @@ usie memory <session_id> --query "Herobrine"
 usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
   --session-id <session_id> --provider opencode --model opencode/deepseek-v4.1-flash-free
 
+# Inspect public YouTube Live/VOD metadata, HLS, and captions (zero download)
+usie youtube-info "https://www.youtube.com/watch?v=..." --captions
+
+# Watch live video stream (HLS/RTSP/RTMP/HTTP/YouTube Live) with smart change-gating
+usie live "https://example.com/live.m3u8" --seconds 20 --fps 5
+
 # Benchmark speed, latency, peak RSS, cache hit, and zero-disk invariant
 usie benchmark path/to/video.mp4 --profile balanced
 ```
 
 ---
 
-## MCP Server Setup (11 Tools, Zero SDK Dependencies)
+## MCP Server Setup (12 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -157,6 +164,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `find_similar_moments` | Cosine-similarity retrieval across zero-disk keyframe signatures |
 | `record_observation` | Store provenance-tagged observation (`ai` / `user` / `measured`) |
 | `understand_media` | Fuses visuals (characters/actions) + exact words + emotion/sarcasm via free Gemini/Omni |
+| `watch_live_stream` | Zero-download live stream / YouTube Live monitor with FFT pan-invariant change-gate + caption ring |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -177,6 +185,15 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.5.0 — Live Video + YouTube Live (No Downloads, No Blind Screenshots!)
+
+- **`usie live <url>` + `usie youtube-info <url>` + 12th MCP tool `watch_live_stream`:** continuous zero-download streaming over `https://...m3u8` (HLS), `rtsp://`, `rtmp://`, `http://`, and **YouTube Live / VOD** (uses `yt-dlp` when installed, plus built-in pure-Python `ytInitialPlayerResponse` fallback for public `hlsManifestUrl` + timedtext captions with `urljoin` normalization).
+- **FFT Phase-Correlation `SmartChangeGate` (`usie/live/gate.py`):** cancels global camera pan/shake before measuring novelty (`T = max(6/255, median(R) + 4×1.4826×MAD(R))`) with Schmitt hysteresis (2-frame trigger, 3-frame `0.5T` rearm), `2s` cooldown, `30s` heartbeat, **persistent localized edge-change trigger** (catches on-screen text popups!), and **independent audio/caption triggers** (never gated behind visual motion!).
+- **Bounded 15 s Audio & Caption Ring Buffers (`usie/live/sources.py`):** suffix-prefix overlap deduplication for rolling live captions + latest-frame-wins backpressure + HTTP/HLS reconnect flags + RTSP TCP + PTS stalled watchdog + process-group cleanup (zero zombies).
+- **Live-verified `LiveGeminiClient` (`BidiGenerateContent` via `aiohttp`):** 16 kHz PCM16LE 100 ms chunks, 20 s heartbeat, top-level `setup.outputAudioTranscription`, decodes both `TEXT` and `BINARY` WebSocket JSON frames (required by Gemini Live `v1beta`), verified `setup_complete: true` on `models/gemini-live-1` with graceful fallback to gated mode.
+- **Android / Termux FFmpeg 9.1 live caveat:** `-fflags nobuffer -flags low_delay` is applied **only** when `target.is_live` is `True` (on Android FFmpeg 9.1 it can return `0` rawvideo bytes on local/fast synthetic MP4 files).
+- **Honest YouTube caveats:** public YouTube Live HLS URLs can expire after ~4–6 h; signed non-HLS YouTube VODs (and POT-gated `/api/timedtext` responses that return `0` bytes) require optional `yt-dlp`.
 
 ## What's New in v0.4.0
 
@@ -209,19 +226,23 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
   - **3.07× faster than real-time** (586.15 s elapsed) · **163.63 MiB peak RSS** (vs 600 MiB budget) · `pts_parsed`: **9,007 / 9,007** · `cache_reopen`: **320 ms** · **0** disk frames
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126): **1.31× real-time** (6.86 s) · **41.35 MiB peak RSS** · `audio_status`: `no_audio`
 - **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
-- **Automated suite (`pytest -v`):** **10/10 tests passing** — controlled/synthetic ground-truth tests (AV sync offset + J-cut, optimal DP AV assignment, persistent soft-BGM under speech + quiet-BGM silence-gate regression, recurring-scene keyframe cosine similarity, left-to-right vs right-to-left block motion, YIN pitch & silence safety, audio-only & provenance memory, URI security rejection & cancellation lifecycle, in-memory fMP4/WAV slicing, real stdio JSON-RPC 10-tool MCP isolation, adapter transport negotiation), **not** a claim of universal audiovisual accuracy.
+- **v0.5.0 live change-gate check (real 58.65 s Hindi Short, local & HTTP loopback, 5 fps):** `293` frames scanned in `3.20 s` local / `3.12 s` HTTP loopback (`~18×` realtime), `31` triggers fired vs `58` blind 1 s calls (**`46.6%` fewer calls** even on fast-cut Shorts), `8` pan frames suppressed, `warnings: []`, `zero_disk_frames: true`, **0** stray `ffmpeg` processes.
+- **v0.5.0 Gemini Live WebSocket handshake probe (`models/gemini-live-1`, `aiohttp`):** `ok: true`, `setup_complete: true` (`BINARY` UTF-8 JSON frame decoded cleanly).
+- **Automated suite (`pytest -v`):** **16/16 tests passing (`16.64 s`)** — controlled/synthetic ground-truth tests (FFT pan-invariant change-gate vs hard cuts, localized edge-tile text popup & independent audio spike, caption overlap dedupe & ring eviction, live URI allowlist/rejection & FFmpeg live flags & Bidi payload schema, AV sync offset + J-cut, optimal DP AV assignment, persistent soft-BGM under speech + quiet-BGM silence-gate regression, recurring-scene keyframe cosine similarity, left-to-right vs right-to-left block motion, YIN pitch & silence safety, audio-only & provenance memory, URI security rejection & cancellation lifecycle, in-memory fMP4/WAV slicing, real stdio JSON-RPC 12-tool MCP isolation, adapter transport negotiation, `needs_api_key` + Groq-only mode), **not** a claim of universal audiovisual accuracy.
 
-## Roadmap (v0.3)
+## Roadmap (Next)
 
+- **Continuous bidirectional `BidiGenerateContent` audio+frame streaming** (currently `--mode bidi` probes the live WebSocket handshake & sends a bounded chunk before running the gated session).
 - **Real MobileCLIP-ONNX semantic embeddings** on hosts with `onnxruntime` wheels (`ONNXClipEmbedder` slot already implemented in `usie/visual/embeddings.py`).
 - **Audio PTS preservation** for rare mid-stream audio discontinuities.
+- **YouTube Live `hlsManifestUrl` auto-refresh** (for multi-hour live sessions >4 h).
 - **Direct native OpenRouter `video_url` live benchmark** once an `OPENROUTER_API_KEY` is supplied in env.
 
 ---
 
 ## Security
 
-- Local media files only (`http://`, `https://`, `rtsp://`, `rtmp://`, `concat:`, `pipe:`, `subfile:`, `data:` rejected in `probe_media`).
+- **Strict scheme guardrails:** `probe_media` accepts local media files only (rejects `http://`, `https://`, `rtsp://`, `rtmp://`, `concat:`, `pipe:`, `subfile:`, `data:`). Live ingestion (`resolve_stream_source`) explicitly allowlists `http://`, `https://`, `rtsp://`, `rtmp://`, `rtmps://` (plus local files) and rejects `concat:`, `pipe:`, `subfile:`, `data:`, `file://`, and `javascript:`.
 - Paths are resolved before invoking FFmpeg (no flag injection).
 - Clip slicing enforces `max_duration_ms` and `max_bytes` guardrails.
 - Process groups are terminated cleanly (`SIGTERM` → `SIGKILL`) on errors or cancellation.

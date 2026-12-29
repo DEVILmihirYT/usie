@@ -9,7 +9,7 @@ from .core.engine import USIEEngine
 from .core.probe import MediaInfo, probe_media
 from .core.streamer import ClipPayload, slice_clip
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 __all__ = [
     "USIEEngine",
     "MediaInfo",

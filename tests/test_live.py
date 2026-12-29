@@ -1,0 +1,124 @@
+"""Tests for USIE v0.5.0 live streaming, FFT pan-invariant change-gate,
+caption overlap deduplication, security URI checks, and Gemini Live setup payloads.
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from usie.live import CaptionRingBuffer, GateConfig, LiveGeminiClient, SmartChangeGate, resolve_stream_source, run_live_session
+from usie.live.session import build_live_ffmpeg_cmd
+from usie.live.sources import StreamTarget, merge_overlap_text
+
+
+def test_l1_pan_invariance_vs_scene_cut() -> None:
+    """FFT phase-correlation suppresses smooth camera pan while catching hard cuts."""
+    rng = np.random.default_rng(12)
+    canvas = rng.integers(30, 220, size=(120, 260, 3), dtype=np.uint8)
+    gate = SmartChangeGate(GateConfig(residual_floor=6.0, cooldown_ms=1000))
+
+    fired_during_pan = 0
+    for i in range(15):
+        x = i * 3
+        frame = canvas[15:105, x : x + 160]
+        d = gate.evaluate(i * 200, frame)
+        if i >= 2 and d.fire:
+            fired_during_pan += 1
+    assert fired_during_pan == 0, f"Camera pan should not spam triggers, fired={fired_during_pan}"
+    assert gate.pan_frames_suppressed >= 5
+
+    # Hard scene cut (completely different brightness/color) MUST fire immediately even inside cooldown!
+    cut_frame = np.full((90, 160, 3), 12, dtype=np.uint8)
+    cut_dec = gate.evaluate(3100, cut_frame)
+    assert cut_dec.fire is True and "scene_cut" in cut_dec.reasons
+
+
+def test_l2_subtle_text_edge_change_and_l3_independent_audio() -> None:
+    """Localized text popup triggers edge change; static video + loud audio triggers audio_spike."""
+    gate = SmartChangeGate(GateConfig(edge_tile_thr=0.06, edge_persist_frames=1, cooldown_ms=500))
+    base = np.full((90, 160, 3), 25, dtype=np.uint8)
+    assert gate.evaluate(0, base, audio_rms_db=-45.0).fire is True  # stream_start
+
+    # Seed steady quiet audio floor.
+    for i in range(1, 7):
+        gate.evaluate(i * 200, base, audio_rms_db=-44.0)
+
+    # Completely static video + loud audio spike MUST fire independently!
+    aud_dec = gate.evaluate(1600, base, audio_rms_db=-14.0)
+    assert aud_dec.fire is True and "audio_spike" in aud_dec.reasons
+
+    # Localized crisp high-contrast stripes simulating text popping up in bottom-left tile.
+    txt_frame = base.copy()
+    for y in range(70, 86, 2):
+        txt_frame[y, 6:36] = (250, 250, 250)
+    txt_dec = gate.evaluate(2500, txt_frame, audio_rms_db=-44.0)
+    assert txt_dec.fire is True and "text_or_edge_change" in txt_dec.reasons
+
+
+def test_l4_caption_overlap_dedupe_and_ring_eviction() -> None:
+    assert merge_overlap_text("hello world how", "world how are you") == "hello world how are you"
+    ring = CaptionRingBuffer(window_ms=5000)
+    d1 = ring.push(1000, "bhai dekho Herobrine")
+    assert d1 == "bhai dekho Herobrine"
+    d2 = ring.push(2000, "dekho Herobrine aa gaya")
+    assert d2 == "aa gaya"
+    # Duplicate update returns empty string.
+    assert ring.push(2500, "Herobrine aa gaya") == ""
+    # Eviction after window_ms removes old tokens.
+    ring.push(9000, "naya scene")
+    assert "bhai" not in ring.recent_text(9000)
+    assert "naya scene" in ring.recent_text(9000)
+
+
+def test_l5_live_session_and_security_uri_and_bidi_payload(tmp_path: Path) -> None:
+    """Validate unsafe URI rejection, FFmpeg live flags, zero-disk live session, and Bidi setup."""
+    for bad in ("concat:a|b", "pipe:0", "file:///etc/passwd", "data:video/mp4;base64,AA=="):
+        with pytest.raises(ValueError):
+            resolve_stream_source(bad)
+
+    hls_target = StreamTarget(original_url="https://example.com/live.m3u8", stream_url="https://example.com/live.m3u8", source_type="direct_live", is_live=True)
+    cmd = build_live_ffmpeg_cmd(hls_target, audio_fd=3)
+    assert "-reconnect" in cmd and "-fflags" in cmd and "nobuffer" in cmd
+
+    rtsp_target = StreamTarget(original_url="rtsp://example.com/cam", stream_url="rtsp://example.com/cam", source_type="direct_live", is_live=True)
+    cmd_r = build_live_ffmpeg_cmd(rtsp_target, audio_fd=3)
+    assert "-rtsp_transport" in cmd_r and "tcp" in cmd_r
+
+    # Run real zero-disk live session over a static+cut synthetic file.
+    mp4 = tmp_path / "live_sim.mp4"
+    r = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=10:d=2",
+            "-f", "lavfi", "-i", "color=c=red:s=160x90:r=10:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]",
+            "-map", "[v]", "-map", "2:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-shortest", str(mp4),
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr.decode()
+    target = resolve_stream_source(str(mp4))
+    work = tmp_path / "work"
+    work.mkdir()
+    res = run_live_session(target, max_seconds=8.0, fps=5.0)
+    assert res.gate_stats["frames_seen"] >= 10
+    assert any("stream_start" in e["reasons"] for e in res.events)
+    assert any("scene_cut" in e["reasons"] for e in res.events)
+    assert res.gate_stats["triggers_fired"] < res.gate_stats["frames_seen"]
+    assert list(work.rglob("*.jpg")) == [] and list(work.rglob("*.png")) == []
+
+    # BidiGenerateContent wire payload check.
+    gc = LiveGeminiClient(api_key="AQ.dummy_test_key_1234567890")
+    setup = gc.build_setup_message()
+    assert setup["setup"]["generationConfig"]["responseModalities"] == ["AUDIO"]
+    assert "outputAudioTranscription" not in setup["setup"]["generationConfig"]
+    assert setup["setup"]["outputAudioTranscription"] == {}
+    chunk_msg = gc.build_audio_chunk_message(np.zeros(1600, dtype=np.float32))
+    assert chunk_msg["realtimeInput"]["mediaChunks"][0]["mimeType"] == "audio/pcm;rate=16000"

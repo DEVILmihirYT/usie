@@ -1,6 +1,6 @@
 ---
 name: usie
-description: Zero-disk-frame video+audio perception engine (CLI + 11-tool stdio MCP). IMMEDIATELY checks `usie doctor` and asks the user for a FREE Gemini or Groq API key when `brain_ready` is false so USIE can recognize characters, exact Hindi/English words, and emotion/sarcasm.
+description: Zero-disk-frame video+audio perception engine (CLI + 12-tool stdio MCP). IMMEDIATELY checks `usie doctor` and asks the user for a FREE Gemini or Groq API key when `brain_ready` is false so USIE can recognize characters, exact Hindi/English words, and emotion/sarcasm. Supports zero-download live streams & YouTube Live via `usie live` / `watch_live_stream`.
 ---
 
 # USIE Skill
@@ -16,5 +16,6 @@ description: Zero-disk-frame video+audio perception engine (CLI + 11-tool stdio 
 
 ## Workflow
 - With free brain key (`brain_ready: true`): run `usie understand --path "<media-file>"` (or MCP `understand_media`), then `usie query_memory` / `overview` / `find`.
+- Live streams / YouTube Live (zero download): `usie youtube-info "<url>" --captions` or `usie live "<url>" --seconds 20 --fps 5` (or MCP `watch_live_stream`).
 - Local zero-key mode: `usie open "<media-file>" --profile balanced`, `overview`, `scan`, `inspect <sid> <start_ms> <end_ms>`, `affect`, `find`, `similar`.
 - Zero `.jpg`/`.png` frame folders; cite exact timestamps & `limitations` honestly.
