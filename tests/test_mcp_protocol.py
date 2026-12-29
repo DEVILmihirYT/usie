@@ -69,6 +69,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "record_observation",
             "understand_media",
             "watch_live_stream",
+            "watch_any_video",
             "query_memory",
         ]
 

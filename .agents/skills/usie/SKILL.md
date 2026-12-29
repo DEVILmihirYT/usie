@@ -1,6 +1,6 @@
 ---
 name: usie
-description: Zero-disk-frame video+audio perception engine (CLI + 12-tool stdio MCP). IMMEDIATELY checks `usie doctor` and asks the user for a FREE Gemini or Groq API key when `brain_ready` is false so USIE can recognize characters, exact Hindi/English words, and emotion/sarcasm. Supports zero-download live streams & YouTube Live via `usie live` / `watch_live_stream`.
+description: Universal zero-disk-frame video+audio perception engine (CLI + 13-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public Reels/Posts, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files via `usie watch` / `watch_any_video`. IMMEDIATELY checks `usie doctor` and asks the user for a FREE Gemini or Groq API key when `brain_ready` is false.
 ---
 
 # USIE Skill
@@ -15,7 +15,8 @@ description: Zero-disk-frame video+audio perception engine (CLI + 12-tool stdio 
    - If the user says **skip**, proceed immediately with local zero-key analysis below.
 
 ## Workflow
-- With free brain key (`brain_ready: true`): run `usie understand --path "<media-file>"` (or MCP `understand_media`), then `usie query_memory` / `overview` / `find`.
-- Live streams / YouTube Live (zero download): `usie youtube-info "<url>" --captions` or `usie live "<url>" --seconds 20 --fps 5` (or MCP `watch_live_stream`).
+- **Universal (any video — YouTube Live/VOD/Shorts, Instagram public, WhatsApp/downloaded local files, HLS/RTSP/RTMP):** `usie watch "<url-or-file>"` (or MCP `watch_any_video`).
+- Deep chunked local memory (`brain_ready: true`): `usie understand --path "<media-file>"` (or MCP `understand_media`), then `usie query_memory` / `overview` / `find`.
+- Lightweight gated live monitoring: `usie live "<url>" --seconds 20 --fps 4` (or MCP `watch_live_stream`).
 - Local zero-key mode: `usie open "<media-file>" --profile balanced`, `overview`, `scan`, `inspect <sid> <start_ms> <end_ms>`, `affect`, `find`, `similar`.
 - Zero `.jpg`/`.png` frame folders; cite exact timestamps & `limitations` honestly.

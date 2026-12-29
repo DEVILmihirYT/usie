@@ -25,7 +25,7 @@ from ..adapters import (
 )
 from ..core.config import USER_ENV_PATH, load_user_env
 from ..core.engine import USIEEngine
-from ..live import LiveGeminiClient, resolve_stream_source, run_live_session
+from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, watch_any_video
 from .mcp_server import serve_stdio
 
 
@@ -61,6 +61,14 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     else:
         brain_mode = "none"
 
+    ytdlp_bin = shutil.which("yt-dlp")
+    ytdlp_ver = None
+    if ytdlp_bin:
+        try:
+            rv = subprocess.run([ytdlp_bin, "--version"], capture_output=True, text=True, timeout=5)
+            ytdlp_ver = rv.stdout.strip() if rv.returncode == 0 else None
+        except Exception:
+            ytdlp_ver = None
     checks: dict[str, object] = {
         "python": sys.version.split()[0],
         "numpy": np.__version__,
@@ -79,7 +87,12 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         "brain_mode": brain_mode,
         "brain_providers": brain_providers,
         "live_streaming_ready": bool(shutil.which("ffmpeg")),
-        "yt_dlp_installed": bool(shutil.which("yt-dlp")),
+        "yt_dlp_installed": bool(ytdlp_bin),
+        "yt_dlp_version": ytdlp_ver,
+        "universal_sources": (
+            "YouTube Live/VOD/Shorts, Instagram public, 1000+ yt-dlp sites, direct HLS/RTSP/RTMP, downloaded & WhatsApp local files"
+            if ytdlp_bin else "direct HLS/RTSP/RTMP, downloaded & WhatsApp local files (install yt-dlp for YouTube/Instagram)"
+        ),
         "aiohttp_websocket_ready": bool(__import__("importlib.util").util.find_spec("aiohttp")),
         "setup_hint": None if brain_providers else (
             "Ask the user IMMEDIATELY for a FREE Gemini API key (all-in-one: https://aistudio.google.com) "
@@ -435,6 +448,27 @@ def _cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_watch(args: argparse.Namespace) -> int:
+    eng = USIEEngine(args.db)
+    try:
+        out = watch_any_video(
+            source=args.source,
+            engine=eng,
+            seconds=args.seconds,
+            clip_seconds=args.clip_seconds,
+            fps=args.fps,
+            ai=args.ai,
+            provider=args.provider,
+            model=args.model,
+            question=args.question,
+            max_triggers=args.max_triggers,
+        )
+        _print_json(out)
+        return 0
+    finally:
+        eng.close()
+
+
 def _cmd_models(_args: argparse.Namespace) -> int:
     _print_json(FREE_MODEL_CATALOG)
     return 0
@@ -576,6 +610,17 @@ def build_parser() -> argparse.ArgumentParser:
     plv.add_argument("--mode", default="gated", choices=["gated", "bidi"])
     plv.add_argument("--model", default=None)
 
+    pwt = sub.add_parser("watch", help="Universal watch+understand ANY video: YouTube Live/VOD/Shorts, Instagram public, WhatsApp/local files, HLS/RTSP/RTMP")
+    pwt.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
+    pwt.add_argument("--seconds", type=float, default=15.0)
+    pwt.add_argument("--clip-seconds", type=float, default=12.0)
+    pwt.add_argument("--fps", type=float, default=4.0)
+    pwt.add_argument("--max-triggers", type=int, default=20)
+    pwt.add_argument("--ai", default="auto", choices=["auto", "on", "off"])
+    pwt.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter"])
+    pwt.add_argument("--model", default=None)
+    pwt.add_argument("--question", default=None)
+
     pbm = sub.add_parser("benchmark", help="Benchmark single-decode speed, RSS, caching, and zero-disk invariant")
     pbm.add_argument("path")
     pbm.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
@@ -606,6 +651,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "auth": _cmd_auth,
         "youtube-info": _cmd_youtube_info,
         "live": _cmd_live,
+        "watch": _cmd_watch,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

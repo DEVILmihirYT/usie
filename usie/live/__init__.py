@@ -1,10 +1,19 @@
-"""USIE v0.5.0 Live streaming subsystem: zero-download ingestion, YouTube resolver,
-FFT phase-correlation smart change-gate, bounded audio/caption ring buffers,
-and optional Gemini Live BidiGenerateContent WebSocket client.
+"""USIE v0.6.0 universal & live streaming subsystem:
+  - One-install universal extractor (`yt-dlp` bundled + pure-Python YouTube fallback)
+  - Supports YouTube Live/VOD/Shorts, Instagram public, direct HLS/RTSP/RTMP, & WhatsApp/local files
+  - FFT phase-correlation SmartChangeGate + bounded audio/caption ring buffers
+  - Zero-disk in-memory fMP4 stream capture + AI understanding (`watch_any_video`)
+  - Optional Gemini Live BidiGenerateContent WebSocket client
 """
 from .gate import GateConfig, GateDecision, SmartChangeGate
-from .session import LiveGeminiClient, LiveStreamResult, run_live_session
+from .session import (
+    LiveGeminiClient,
+    LiveStreamResult,
+    capture_stream_clip_memory,
+    run_live_session,
+)
 from .sources import CaptionRingBuffer, StreamTarget, resolve_stream_source
+from .universal import watch_any_video
 
 __all__ = [
     "GateConfig",
@@ -16,4 +25,6 @@ __all__ = [
     "LiveGeminiClient",
     "LiveStreamResult",
     "run_live_session",
+    "capture_stream_clip_memory",
+    "watch_any_video",
 ]

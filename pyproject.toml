@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "usie"
-version = "0.5.1"
+version = "0.6.0"
 description = "Universal Sensory Intelligence Engine: zero-disk-frame, single-decode synchronized video+audio perception, persistent multimodal memory, and stdio MCP server for any AI model."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
-dependencies = ["numpy>=1.24"]
+dependencies = ["numpy>=1.24", "yt-dlp>=2025.1"]
 
 [project.optional-dependencies]
+live = ["aiohttp>=3.9"]
 dev = ["pytest>=7"]
 
 [project.scripts]

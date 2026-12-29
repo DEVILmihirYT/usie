@@ -1,6 +1,6 @@
 # USIE — Universal Sensory Intelligence Engine
 
-Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, **multimodal `understand` fusion** (characters + exact Hindi/English words + emotion/sarcasm via free Gemini / OpenRouter Omni + optional Groq Whisper), **zero-download live streaming & YouTube Live** (FFT phase-correlation change-gate + caption sync + optional Gemini Live `BidiGenerateContent` client), and a **zero-dependency 12-tool stdio MCP server** — runs on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no paid APIs required**.
+Zero-disk-frame, single-decode synchronized **video + audio perception**, **persistent multimodal memory**, **zero-disk keyframe similarity search**, **multimodal `understand` fusion** (characters + exact Hindi/English words + emotion/sarcasm via free Gemini / OpenRouter Omni + optional Groq Whisper), **universal one-install `usie watch`** (**YouTube Live, old/new YouTube VOD & Shorts, Instagram public Reels/Posts, 1000+ `yt-dlp` sites, direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files**), and a **zero-dependency 13-tool stdio MCP server** — runs on a 3.3 GB RAM Android phone (Termux) with **no PyTorch, no GPU, and no paid APIs required**.
 
 > Built as the next step beyond static frame extractors like [`video-eye`](https://github.com/DEVILmihirYT/video-eye): inspired by agentic `video_read` and native multimodal perception workflows, redesigned from first principles for bounded memory, zero extracted `.jpg`/`.png` frame files, and honest evidence-based prosody cues.
 
@@ -44,13 +44,13 @@ Local media (MP4 / MOV / WebM / MKV / WAV / OGG)
                                                          │
                  ┌───────────────────────────────────────┴───────────────────────────┐
                  ▼                                                                   ▼
-      12-Tool Stdio MCP Server                                           Universal AI Adapters
+      13-Tool Stdio MCP Server                                           Universal AI Adapters
       (zero SDK deps, fd-1 isolated)                                     - Native Omni (fMP4+audio)
       open_media · get_overview · scan_timeline                          - Native Video VL + affect
       inspect_window · get_audio_affect · find_moments                   - Text-only LLMs (full-arc
       find_similar_moments · get_media_clip_info                           sampled timeline + events)
       record_observation · understand_media
-      watch_live_stream · query_memory
+      watch_live_stream · watch_any_video · query_memory
 ```
 
 ---
@@ -123,6 +123,12 @@ usie memory <session_id> --query "Herobrine"
 usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
   --session-id <session_id> --provider opencode --model opencode/deepseek-v4.1-flash-free
 
+# ONE universal command for ANY video: YouTube Live, YouTube old/new VOD & Shorts,
+# Instagram public Reels/Posts, 1000+ yt-dlp sites, HLS/RTSP/RTMP, or WhatsApp/local files!
+usie watch "https://www.youtube.com/watch?v=..."
+usie watch "https://www.instagram.com/reel/..."
+usie watch "/sdcard/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video/VID-....mp4"
+
 # Inspect public YouTube Live/VOD metadata, HLS, and captions (zero download)
 usie youtube-info "https://www.youtube.com/watch?v=..." --captions
 
@@ -135,7 +141,7 @@ usie benchmark path/to/video.mp4 --profile balanced
 
 ---
 
-## MCP Server Setup (12 Tools, Zero SDK Dependencies)
+## MCP Server Setup (13 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -165,6 +171,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `record_observation` | Store provenance-tagged observation (`ai` / `user` / `measured`) |
 | `understand_media` | Fuses visuals (characters/actions) + exact words + emotion/sarcasm via free Gemini/Omni |
 | `watch_live_stream` | Zero-download live stream / YouTube Live monitor with FFT pan-invariant change-gate + caption ring |
+| `watch_any_video` | **Universal watcher + AI analyzer** for YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -185,6 +192,13 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.6.0 — Universal One-Install Video Intelligence (`usie watch`)
+
+- **ONE install for everything (`yt-dlp` bundled in `pyproject.toml` + `install.sh`):** no separate manual installs per website! Install once and watch **YouTube Live, old/new YouTube VODs & Shorts, Instagram public Reels/Posts, 1000+ `yt-dlp` sites (Twitch, X/Twitter, Reddit, Facebook, Vimeo, ...), direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files** (`.mp4`, `.mov`, `.webm`, `.mkv`, `.3gp`, `.opus`, `.ogg`, `.wav`).
+- **New `usie watch <url-or-file>` + 13th MCP tool `watch_any_video`:** resolves any URL or local file, runs `SmartChangeGate` with **zero downloaded video files and zero `.jpg`/`.png` frames**, and (when `brain_ready=true`) captures a tiny bounded in-memory fMP4 clip (`44–84 KB`!) straight from the stream for free **Gemini (`gemini-3.5-flash-lite`)** to return characters, on-screen text/tickers, actions, exact Hindi/English words, and tone! Local/downloaded/WhatsApp files route straight into persistent SQLite memory (`open_media` + `understand_media`).
+- **YouTube HLS-first format selector + header forwarding + split DASH support:** preferring `m3u8_native` HLS + forwarding `yt-dlp`'s non-cookie `http_headers` eliminates `googlevideo.com` `403` errors on **both** 24/7 YouTube Live and old YouTube VODs; skips `live_chat` pseudo-caption tracks cleanly.
+- **Honest limits:** private/login-gated Instagram Reels/Stories/DMs cannot be fetched without the user downloading/sharing the file locally; Android `content://` URIs are rejected with a clear `/sdcard/Android/media/com.whatsapp/...` path hint; free-tier Gemini enforces per-minute rate limits (`429`) on rapid back-to-back calls (and `gemini-omni-1.2-flash` has `limit: 0` on free tier).
 
 ## What's New in v0.5.0 — Live Video + YouTube Live (No Downloads, No Blind Screenshots!)
 
@@ -226,6 +240,10 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
   - **3.07× faster than real-time** (586.15 s elapsed) · **163.63 MiB peak RSS** (vs 600 MiB budget) · `pts_parsed`: **9,007 / 9,007** · `cache_reopen`: **320 ms** · **0** disk frames
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126): **1.31× real-time** (6.86 s) · **41.35 MiB peak RSS** · `audio_status`: `no_audio`
 - **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
+- **v0.6.0 real-world universal `usie watch` verification (Android/Termux, ZERO downloads, ZERO `.jpg`/`.png` frames):**
+  - **DW News 24/7 YouTube Live (`LuKwFajn37U`):** `46` frames (`13.06 s`), **`4` triggers vs `24` blind 1 s calls (`83.3%` saved!)** · Gemini `gemini-3.5-flash-lite` (`83.9 KB` in-memory AV fMP4) read `"DW"`, `"Under the Baobab"`, lower-third news ticker, described both studio speakers, and transcribed exact live English speech!
+  - **Lofi Girl 24/7 YouTube Live (`4t4AQ15yj1M`):** `29` frames (`13.32 s`), **`2` triggers vs `23` blind 1 s calls (`91.3%` saved!)** · Gemini (`57.8 KB` AV fMP4) described the studying girl with headphones, sleeping cat, Christmas lights, `"Winter Time, Snow"`, `"NEW VINYL"`, tone `calm`.
+  - **Old YouTube VOD (`Big Buck Bunny`, `aqz-KE-bpKQ`):** `409` frames (`13.08 s`, **~10× realtime**), **`69` pan frames suppressed**, **`17` triggers vs `136` blind 1 s calls (`87.5%` saved!)** · Gemini (`44.9 KB` video fMP4) saw `"BIG BUCK BUNNY"` title card and animated landscape.
 - **v0.5.1 live HLS, MCP, & change-gate checks (on device):**
   - **Public HLS `.m3u8` (`test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`, 4 fps):** `35` frames in `13.13 s`, **`2` triggers vs `13` blind 1 s calls (`84.6%` fewer calls!)**, `3` pan frames suppressed, `warnings: []`, `zero_disk_frames: true`.
   - **Real MCP stdio `watch_live_stream` (video-only `steve_vs_herobrine.mp4`, 8.97 s, 5 fps):** `45` frames in `0.82 s` (`~11×` realtime), **`1` trigger vs `9` blind 1 s calls (`88.9%` saved!)**, **`17` pan frames suppressed**, `warnings: []` (fixed video-only `pipe:N` crash).
@@ -246,7 +264,7 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
 
 ## Security
 
-- **Strict scheme guardrails:** `probe_media` accepts local media files only (rejects `http://`, `https://`, `rtsp://`, `rtmp://`, `concat:`, `pipe:`, `subfile:`, `data:`). Live ingestion (`resolve_stream_source`) explicitly allowlists `http://`, `https://`, `rtsp://`, `rtmp://`, `rtmps://` (plus local files) and rejects `concat:`, `pipe:`, `subfile:`, `data:`, `file://`, and `javascript:`.
+- **Strict scheme guardrails:** `probe_media` accepts local media files only (rejects `http://`, `https://`, `rtsp://`, `rtmp://`, `concat:`, `pipe:`, `subfile:`, `data:`). Live ingestion (`resolve_stream_source`) explicitly allowlists `http://`, `https://`, `rtsp://`, `rtmp://`, `rtmps://` (plus local files), rejects `concat:`, `pipe:`, `subfile:`, `data:`, `file://`, `javascript:`, and `content://` (with an Android/WhatsApp path hint), strips `Cookie`/`Authorization` headers, and sanitizes CR/LF from forwarded FFmpeg `-headers`.
 - Paths are resolved before invoking FFmpeg (no flag injection).
 - Clip slicing enforces `max_duration_ms` and `max_bytes` guardrails.
 - Process groups are terminated cleanly (`SIGTERM` → `SIGKILL`) on errors or cancellation.

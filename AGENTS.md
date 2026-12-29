@@ -13,7 +13,7 @@ When the user hands you USIE, installs this repo, or asks you to analyze a video
    - **Security rule:** NEVER ask the user to paste an API key into chat. The command uses hidden input and saves securely to `~/.config/usie/.env` (`0600`).
    - **Skip option:** If the user explicitly chooses to skip, immediately run local zero-key analysis (`usie open`, `overview`, `scan`, `affect`, `find`, `similar`).
 4. **If `brain_ready` is `true`:**
-   - Run `usie understand --path "<video>"` (or MCP tool `understand_media`) for full zero-disk-frame visual + transcript + emotion/sarcasm memory!
-   - For **live streams / YouTube Live / zero-download watching:** run `usie live "<url>"` or `usie youtube-info "<url>" --captions` (or MCP tool `watch_live_stream`).
+   - Use **`usie watch "<any-url-or-file>"`** (or MCP **`watch_any_video`**) universally for **YouTube Live, YouTube old/new VOD & Shorts, Instagram public Reels/Posts, downloaded/WhatsApp local files, and direct HLS/RTSP/RTMP**!
+   - Use `usie understand --path "<video>"` (or MCP `understand_media`) for deep chunked local memory, and `usie live "<url>"` (`watch_live_stream`) for lightweight gated stream monitoring.
    - Use `usie open`, `overview`, `scan`, `inspect`, `affect`, `find`, `similar`, and `query_memory` for timestamped evidence.
 5. Always cite exact timestamps, distinguish measured cues from inference, keep `valence` uninferred in local-only mode, surface `limitations`, and never write `.jpg`/`.png` frame folders.

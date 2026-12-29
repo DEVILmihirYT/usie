@@ -30,7 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
-from ..live import resolve_stream_source, run_live_session
+from ..live import resolve_stream_source, run_live_session, watch_any_video
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -200,6 +200,23 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "watch_any_video",
+        "description": "Universal zero-disk video watcher & AI analyzer for ANY source: YouTube Live, YouTube old/new VOD & Shorts, Instagram public Reels/Posts, 1000+ yt-dlp sites, direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files. Monitors with SmartChangeGate and optionally analyzes an in-memory fMP4 clip with free Gemini/OpenRouter for characters, on-screen text, exact Hindi/English words, and emotion/tone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Any YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path."},
+                "seconds": {"type": "number", "default": 15.0, "minimum": 2.0, "maximum": 120.0},
+                "clip_seconds": {"type": "number", "default": 12.0, "minimum": 3.0, "maximum": 20.0},
+                "fps": {"type": "number", "default": 4.0, "minimum": 1.0, "maximum": 10.0},
+                "ai": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto"},
+                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter"], "default": "auto"},
+                "question": {"type": "string", "description": "Optional specific question about what happens in the video."},
+            },
+            "required": ["source"],
+        },
+    },
+    {
         "name": "query_memory",
         "description": "Retrieve prior observations and measured events matching keywords or a time range, with provenance and timestamps.",
         "inputSchema": {
@@ -315,6 +332,17 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             max_triggers=int(args.get("max_triggers", 25)),
         )
         return res.to_dict()
+    if name == "watch_any_video":
+        return watch_any_video(
+            source=args["source"],
+            engine=engine,
+            seconds=float(args.get("seconds", 15.0)),
+            clip_seconds=float(args.get("clip_seconds", 12.0)),
+            fps=float(args.get("fps", 4.0)),
+            ai=str(args.get("ai", "auto")),
+            provider=str(args.get("provider", "auto")),
+            question=args.get("question"),
+        )
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -385,7 +413,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.5.1"},
+                            "serverInfo": {"name": "usie", "version": "0.6.0"},
                         },
                     })
                 elif method == "ping":

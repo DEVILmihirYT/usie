@@ -134,6 +134,24 @@ def test_l5_live_session_and_security_uri_and_bidi_payload(tmp_path: Path) -> No
     vo_res = run_live_session(resolve_stream_source(str(vo_mp4)), max_seconds=6.0, fps=5.0)
     assert vo_res.gate_stats["frames_seen"] >= 5 and vo_res.warnings == []
 
+    # Validate unsafe URI rejection (including Android content://), headers, and split DASH audio_url.
+    for bad in ("concat:a|b", "pipe:0", "file:///etc/passwd", "data:video/mp4;base64,AA==", "content://com.whatsapp.provider/media/1"):
+        with pytest.raises(ValueError):
+            resolve_stream_source(bad)
+
+    dash_target = StreamTarget(
+        original_url="https://www.youtube.com/watch?v=abc123def45",
+        stream_url="https://example.com/v.mp4",
+        audio_url="https://example.com/a.m4a",
+        http_headers={"User-Agent": "TestUA/1.0\r\nEvil: injected"},
+        source_type="youtube_vod",
+        is_live=False,
+    )
+    cmd_dash = build_live_ffmpeg_cmd(dash_target, audio_fd=3)
+    assert cmd_dash.count("-i") == 2 and "1:a:0" in cmd_dash and "-headers" in cmd_dash
+    hdr_val = cmd_dash[cmd_dash.index("-headers") + 1]
+    assert hdr_val.count("\r\n") == 1  # sanitized header injection
+
     # BidiGenerateContent wire payload check.
     gc = LiveGeminiClient(api_key="AQ.dummy_test_key_1234567890")
     setup = gc.build_setup_message()

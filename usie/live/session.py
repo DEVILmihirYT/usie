@@ -68,6 +68,39 @@ def _read_exact(stream, n: int) -> bytes:
     return bytes(buf)
 
 
+def _ffmpeg_header_args(url: str, headers: dict[str, str]) -> list[str]:
+    low = url.lower()
+    if not headers or not low.startswith(("http://", "https://")):
+        return []
+    lines = []
+    for k, v in headers.items():
+        ks = str(k).replace("\r", "").replace("\n", "").strip()
+        vs = str(v).replace("\r", "").replace("\n", "").strip()
+        if ks and vs:
+            lines.append(f"{ks}: {vs}")
+    if not lines:
+        return []
+    return ["-headers", "\r\n".join(lines) + "\r\n"]
+
+
+def _net_input_flags(url: str, is_live: bool, headers: dict[str, str]) -> list[str]:
+    low = url.lower()
+    out: list[str] = []
+    if is_live:
+        out += ["-fflags", "nobuffer", "-flags", "low_delay"]
+    if low.startswith(("http://", "https://")):
+        out += [
+            "-reconnect", "1",
+            "-reconnect_streamed", "1",
+            "-reconnect_on_network_error", "1",
+            "-reconnect_delay_max", "5",
+        ]
+        out += _ffmpeg_header_args(url, headers)
+    elif low.startswith("rtsp://"):
+        out += ["-rtsp_transport", "tcp"]
+    return out
+
+
 def build_live_ffmpeg_cmd(
     target: StreamTarget,
     out_w: int = 160,
@@ -77,37 +110,98 @@ def build_live_ffmpeg_cmd(
     audio_fd: Optional[int] = None,
     has_audio: bool = True,
 ) -> list[str]:
-    """Build low-latency FFmpeg live command with reconnect & TCP guardrails."""
+    """Build low-latency FFmpeg live command with reconnect, headers, split DASH & TCP guardrails."""
     url = target.stream_url or ""
-    low = url.lower()
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info", "-threads", "2"]
-    # NOTE: On Android/Termux FFmpeg 9.1, `-fflags nobuffer` can yield 0 bytes of
-    # rawvideo on local/fast synthetic MP4 files, so only apply low-latency flags
-    # to genuine live streams.
-    if target.is_live:
-        cmd += ["-fflags", "nobuffer", "-flags", "low_delay"]
-    if low.startswith(("http://", "https://")):
-        cmd += [
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_on_network_error", "1",
-            "-reconnect_delay_max", "5",
-        ]
-    elif low.startswith("rtsp://"):
-        cmd += ["-rtsp_transport", "tcp"]
+    cmd += _net_input_flags(url, is_live=target.is_live, headers=target.http_headers)
     cmd += ["-i", url]
+    split_audio = bool(target.audio_url)
+    if split_audio and has_audio and audio_fd is not None:
+        cmd += _net_input_flags(target.audio_url or "", is_live=target.is_live, headers=target.http_headers)
+        cmd += ["-i", target.audio_url or ""]
     cmd += [
         "-map", "0:v:0",
         "-vf", f"fps={fps:.2f},scale={out_w}:{out_h},showinfo",
         "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
     ]
     if has_audio and audio_fd is not None:
+        amap = "1:a:0" if split_audio else "0:a:0?"
         cmd += [
-            "-map", "0:a:0?", "-vn",
+            "-map", amap, "-vn",
             "-ac", "1", "-ar", str(audio_sr),
             "-f", "f32le", f"pipe:{audio_fd}",
         ]
     return cmd
+
+
+def capture_stream_clip_memory(
+    target: StreamTarget,
+    duration_s: float = 12.0,
+    max_dim: int = 360,
+    fps: float = 2.0,
+    max_bytes: int = 1_500_000,
+    timeout_s: float = 40.0,
+):
+    """Capture a bounded fMP4 AV clip straight from ANY live/VOD stream URL into RAM.
+
+    ZERO downloaded media files and ZERO extracted JPG/PNG frames on disk.
+    Uses `-ar 44100` for AAC on Android/Termux FFmpeg 9.1 (avoids 16 kHz silence hang).
+    """
+    import hashlib
+    from ..core.streamer import ClipPayload
+
+    if not target.stream_url:
+        raise ValueError("No playable stream_url available to capture clip.")
+    dur = max(2.0, min(float(duration_s), 25.0))
+    use_audio = bool(target.has_audio)
+    if target.source_type == "local_file" and use_audio:
+        use_audio = _probe_local_has_audio(target.stream_url)
+    split_audio = bool(target.audio_url) and use_audio
+
+    def _run_once(with_audio: bool) -> subprocess.CompletedProcess:
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2"]
+        cmd += _net_input_flags(target.stream_url or "", is_live=target.is_live, headers=target.http_headers)
+        cmd += ["-i", target.stream_url or ""]
+        if split_audio and with_audio:
+            cmd += _net_input_flags(target.audio_url or "", is_live=target.is_live, headers=target.http_headers)
+            cmd += ["-i", target.audio_url or ""]
+        cmd += ["-t", f"{dur:.2f}", "-map", "0:v:0"]
+        if with_audio:
+            cmd += ["-map", "1:a:0" if split_audio else "0:a:0?"]
+        else:
+            cmd += ["-an"]
+        cmd += [
+            "-vf", f"fps={fps:.2f},scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "32", "-pix_fmt", "yuv420p",
+        ]
+        if with_audio:
+            cmd += ["-c:a", "aac", "-b:a", "48k", "-ac", "1", "-ar", "44100"]
+        cmd += ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+        return subprocess.run(cmd, capture_output=True, timeout=timeout_s)
+
+    r = _run_once(use_audio)
+    if (r.returncode != 0 or not r.stdout) and use_audio:
+        r = _run_once(False)
+        use_audio = False
+    if r.returncode != 0 or not r.stdout:
+        err = (r.stderr or b"").decode("utf-8", "ignore")[-240:]
+        raise RuntimeError(f"Failed to capture in-memory stream clip: {err}")
+
+    data = r.stdout
+    return ClipPayload(
+        data=data,
+        fmt="mp4",
+        mime_type="video/mp4",
+        mode="av" if use_audio else "video",
+        start_ms=0,
+        end_ms=int(round(dur * 1000)),
+        duration_ms=int(round(dur * 1000)),
+        sha256=hashlib.sha256(data).hexdigest(),
+        fps=fps,
+        compressed_downscaled=True,
+        exceeds_budget=len(data) > max_bytes,
+        notes=["zero_disk_live_fmp4_capture"] + ([] if use_audio else ["video_only"]),
+    )
 
 
 class LiveGeminiClient:
