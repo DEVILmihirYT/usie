@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -114,6 +116,7 @@ def build_perception_pack(
     max_dim: int = 360,
     max_bytes: int = 1_500_000,
     clip_fps: Optional[float] = None,
+    max_clip_ms: int = 20_000,
     include_prior_observations: bool = True,
 ) -> PerceptionPack:
     """Build a token-bounded multimodal context pack tailored to model capabilities."""
@@ -182,9 +185,10 @@ def build_perception_pack(
     audio_clip: Optional[ClipPayload] = None
 
     if transport in ("native_av_mp4", "native_video_plus_affect") and overview["media"]["has_video"]:
-        clip_end = min(e_ms, s_ms + 20_000) if e_ms > s_ms else s_ms + 4000
-        if e_ms - s_ms > 20_000:
-            limitations.append(f"native_clip_capped_to_first_20s_of_window_{s_ms}_{clip_end}ms")
+        cap_ms = max(2000, min(int(max_clip_ms), 65_000))
+        clip_end = min(e_ms, s_ms + cap_ms) if e_ms > s_ms else s_ms + 4000
+        if e_ms - s_ms > cap_ms:
+            limitations.append(f"native_clip_capped_to_first_{cap_ms // 1000}s_of_window_{s_ms}_{clip_end}ms")
         mode = "av" if (transport == "native_av_mp4" and overview["media"]["has_audio"]) else "video"
         clip = engine.get_media_clip(
             session_id,
@@ -195,10 +199,12 @@ def build_perception_pack(
             max_dim=max_dim,
             max_bytes=max_bytes,
             fps=clip_fps,
+            max_duration_ms=max(65_000, cap_ms + 5000),
         )
         limitations.extend(clip.notes)
     elif transport == "native_audio_plus_timeline" and overview["media"]["has_audio"]:
-        clip_end = min(e_ms, s_ms + 20_000) if e_ms > s_ms else s_ms + 4000
+        cap_ms = max(2000, min(int(max_clip_ms), 65_000))
+        clip_end = min(e_ms, s_ms + cap_ms) if e_ms > s_ms else s_ms + 4000
         audio_clip = engine.get_media_clip(
             session_id,
             start_ms=s_ms,
@@ -206,6 +212,7 @@ def build_perception_pack(
             mode="audio",
             fmt="wav",
             max_bytes=max_bytes,
+            max_duration_ms=max(65_000, cap_ms + 5000),
         )
         limitations.extend(audio_clip.notes)
     elif transport == "structured_timeline":
@@ -333,7 +340,6 @@ class GeminiAdapter:
         "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
         "gemini-3.8-flash",
-        "gemini-omni-1.2-flash",
     )
 
     def __init__(self, model: str = "gemini-3.5-flash-lite", api_key: Optional[str] = None) -> None:
@@ -344,7 +350,18 @@ class GeminiAdapter:
         self.api_key = key
         self.capabilities = ["text", "image", "audio", "video"]
 
-    def ask(self, pack: PerceptionPack, max_tokens: int = 1200, timeout_s: int = 75) -> dict:
+    @staticmethod
+    def _parse_retry_delay_s(msg: str) -> Optional[float]:
+        for pat in (r'"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"', r"retry in ([0-9]+(?:\.[0-9]+)?)s"):
+            m = re.search(pat, msg, re.I)
+            if m:
+                try:
+                    return float(m.group(1))
+                except ValueError:
+                    return None
+        return None
+
+    def ask(self, pack: PerceptionPack, max_tokens: int = 2500, timeout_s: int = 90) -> dict:
         parts: list[dict] = [{"text": pack.prompt_text}]
         media = pack.clip or pack.audio_clip
         if media is not None:
@@ -352,30 +369,38 @@ class GeminiAdapter:
         candidates = [self.model] + [m for m in self.DEFAULT_FALLBACKS if m != self.model]
         payload = {"contents": [{"parts": parts}], "generationConfig": {"maxOutputTokens": max_tokens}}
         last_err: Optional[Exception] = None
+        slept_once = False
         for idx, mdl in enumerate(candidates):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
-            try:
-                data = _post_json(url, payload, {"x-goog-api-key": self.api_key}, timeout_s=timeout_s)
-                cands = data.get("candidates") or [{}]
-                text_parts = ((cands[0].get("content") or {}).get("parts")) or []
-                answer = "\n".join(p.get("text", "") for p in text_parts if "text" in p).strip()
-                lims = list(pack.limitations)
-                if idx > 0:
-                    lims.append(f"gemini_fallback_used:{self.model}->{mdl}")
-                return {
-                    "provider": "gemini",
-                    "model": mdl,
-                    "transport": pack.transport,
-                    "answer": answer,
-                    "limitations": lims,
-                }
-            except Exception as exc:
-                last_err = exc
-                msg = str(exc)
-                # Retry next Flash model only on transient demand/rate/timeout issues.
-                if any(tok in msg for tok in ("HTTP 503", "HTTP 429", "HTTP 500", "timed out", "UNAVAILABLE")):
-                    continue
-                raise
+            for attempt in range(2):
+                try:
+                    data = _post_json(url, payload, {"x-goog-api-key": self.api_key}, timeout_s=timeout_s)
+                    cands = data.get("candidates") or [{}]
+                    text_parts = ((cands[0].get("content") or {}).get("parts")) or []
+                    answer = "\n".join(p.get("text", "") for p in text_parts if "text" in p).strip()
+                    lims = list(pack.limitations)
+                    if idx > 0:
+                        lims.append(f"gemini_fallback_used:{self.model}->{mdl}")
+                    return {
+                        "provider": "gemini",
+                        "model": mdl,
+                        "transport": pack.transport,
+                        "answer": answer,
+                        "limitations": lims,
+                    }
+                except Exception as exc:
+                    last_err = exc
+                    msg = str(exc)
+                    if "HTTP 429" in msg and not slept_once and attempt == 0:
+                        delay = self._parse_retry_delay_s(msg) or 15.0
+                        if delay <= 45.0:
+                            time.sleep(delay + 1.0)
+                            slept_once = True
+                            continue
+                    # Retry next Flash model only on transient demand/rate/timeout issues.
+                    if any(tok in msg for tok in ("HTTP 503", "HTTP 429", "HTTP 500", "timed out", "UNAVAILABLE")):
+                        break
+                    raise
         assert last_err is not None
         raise last_err
 
@@ -522,6 +547,7 @@ def understand_media(
     end_ms: Optional[int] = None,
     chunk_ms: int = 20_000,
     max_chunks: int = 3,
+    clip_fps: Optional[float] = None,
     language: Optional[str] = None,
     record: bool = True,
     adapter_override: Optional[Any] = None,
@@ -589,11 +615,12 @@ def understand_media(
         else:
             raise ValueError(f"Unsupported provider for understand_media: {chosen_provider}")
 
-    # Chunk across [s_ms, e_ms] with bounded chunk count (respects free-tier limits).
-    step = max(5000, min(int(chunk_ms), 25_000))
+    # Chunk across [s_ms, e_ms]. max_chunks <= 0 covers the FULL video (safety cap 30 chunks).
+    step = max(5000, min(int(chunk_ms), 60_000))
+    limit_chunks = 30 if int(max_chunks) <= 0 else int(max_chunks)
     windows: list[tuple[int, int]] = []
     cur = s_ms
-    while cur < e_ms and len(windows) < max(1, int(max_chunks)):
+    while cur < e_ms and len(windows) < limit_chunks:
         nxt = min(e_ms, cur + step)
         windows.append((cur, nxt))
         cur = nxt
@@ -696,7 +723,9 @@ def understand_media(
             max_bins=16,
             max_events=20,
             max_dim=360,
-            max_bytes=1_500_000,
+            max_bytes=4_000_000,
+            clip_fps=clip_fps,
+            max_clip_ms=step,
             include_prior_observations=False,
         )
         resp = adapter.ask(pack)

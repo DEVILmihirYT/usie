@@ -149,8 +149,8 @@ def slice_clip(
     max_dim: int = 480,
     max_bytes: int = 2_000_000,
     fps: Optional[float] = None,
-    max_duration_ms: int = 30000,
-    timeout_s: int = 45,
+    max_duration_ms: int = 65000,
+    timeout_s: int = 60,
 ) -> ClipPayload:
     """Slice an accurate encoded clip strictly in memory via FFmpeg pipe:1."""
     mode = mode.strip().lower()

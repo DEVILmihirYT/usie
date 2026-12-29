@@ -455,8 +455,13 @@ def _cmd_watch(args: argparse.Namespace) -> int:
             source=args.source,
             engine=eng,
             seconds=args.seconds,
-            clip_seconds=args.clip_seconds,
+            clip_seconds=args.chunk_seconds,
+            chunk_seconds=args.chunk_seconds,
             fps=args.fps,
+            clip_fps=args.clip_fps,
+            full=not args.no_full,
+            max_chunks=args.max_chunks,
+            include_gate=args.include_gate,
             ai=args.ai,
             provider=args.provider,
             model=args.model,
@@ -610,11 +615,15 @@ def build_parser() -> argparse.ArgumentParser:
     plv.add_argument("--mode", default="gated", choices=["gated", "bidi"])
     plv.add_argument("--model", default=None)
 
-    pwt = sub.add_parser("watch", help="Universal watch+understand ANY video: YouTube Live/VOD/Shorts, Instagram public, WhatsApp/local files, HLS/RTSP/RTMP")
+    pwt = sub.add_parser("watch", help="Universal FULL continuous video watcher: YouTube Live/VOD/Shorts, Instagram public, WhatsApp/local files, HLS/RTSP/RTMP")
     pwt.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
-    pwt.add_argument("--seconds", type=float, default=15.0)
-    pwt.add_argument("--clip-seconds", type=float, default=12.0)
-    pwt.add_argument("--fps", type=float, default=4.0)
+    pwt.add_argument("--seconds", type=float, default=60.0, help="Total duration for live streams or --ai off gate mode")
+    pwt.add_argument("--chunk-seconds", "--clip-seconds", dest="chunk_seconds", type=float, default=60.0, help="Contiguous MP4 chunk length (5-60 s)")
+    pwt.add_argument("--fps", type=float, default=4.0, help="SmartChangeGate scan fps (used with --ai off or --include-gate)")
+    pwt.add_argument("--clip-fps", type=float, default=2.0, help="Encoded video fps sent continuously to AI (1-10)")
+    pwt.add_argument("--max-chunks", type=int, default=0, help="0 = full video up to safety cap (30 chunks)")
+    pwt.add_argument("--no-full", action="store_true", help="Watch only first chunk/window instead of full video")
+    pwt.add_argument("--include-gate", action="store_true", help="Also run SmartChangeGate motion/cut pass")
     pwt.add_argument("--max-triggers", type=int, default=20)
     pwt.add_argument("--ai", default="auto", choices=["auto", "on", "off"])
     pwt.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter"])

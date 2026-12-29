@@ -136,13 +136,14 @@ def build_live_ffmpeg_cmd(
 
 def capture_stream_clip_memory(
     target: StreamTarget,
-    duration_s: float = 12.0,
+    duration_s: float = 60.0,
+    start_s: float = 0.0,
     max_dim: int = 360,
     fps: float = 2.0,
-    max_bytes: int = 1_500_000,
-    timeout_s: float = 40.0,
+    max_bytes: int = 4_000_000,
+    timeout_s: float = 65.0,
 ):
-    """Capture a bounded fMP4 AV clip straight from ANY live/VOD stream URL into RAM.
+    """Capture a bounded continuous fMP4 AV clip straight from ANY live/VOD stream URL into RAM.
 
     ZERO downloaded media files and ZERO extracted JPG/PNG frames on disk.
     Uses `-ar 44100` for AAC on Android/Termux FFmpeg 9.1 (avoids 16 kHz silence hang).
@@ -152,7 +153,8 @@ def capture_stream_clip_memory(
 
     if not target.stream_url:
         raise ValueError("No playable stream_url available to capture clip.")
-    dur = max(2.0, min(float(duration_s), 25.0))
+    dur = max(2.0, min(float(duration_s), 60.0))
+    offset = max(0.0, float(start_s)) if not target.is_live else 0.0
     use_audio = bool(target.has_audio)
     if target.source_type == "local_file" and use_audio:
         use_audio = _probe_local_has_audio(target.stream_url)
@@ -161,9 +163,13 @@ def capture_stream_clip_memory(
     def _run_once(with_audio: bool) -> subprocess.CompletedProcess:
         cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2"]
         cmd += _net_input_flags(target.stream_url or "", is_live=target.is_live, headers=target.http_headers)
+        if offset > 0.0:
+            cmd += ["-ss", f"{offset:.3f}"]
         cmd += ["-i", target.stream_url or ""]
         if split_audio and with_audio:
             cmd += _net_input_flags(target.audio_url or "", is_live=target.is_live, headers=target.http_headers)
+            if offset > 0.0:
+                cmd += ["-ss", f"{offset:.3f}"]
             cmd += ["-i", target.audio_url or ""]
         cmd += ["-t", f"{dur:.2f}", "-map", "0:v:0"]
         if with_audio:
@@ -193,8 +199,8 @@ def capture_stream_clip_memory(
         fmt="mp4",
         mime_type="video/mp4",
         mode="av" if use_audio else "video",
-        start_ms=0,
-        end_ms=int(round(dur * 1000)),
+        start_ms=int(round(offset * 1000)),
+        end_ms=int(round((offset + dur) * 1000)),
         duration_ms=int(round(dur * 1000)),
         sha256=hashlib.sha256(data).hexdigest(),
         fps=fps,

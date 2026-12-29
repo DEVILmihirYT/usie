@@ -84,6 +84,9 @@ def test_understand_media_and_env_loader(tmp_path: Path, monkeypatch) -> None:
     # GeminiAdapter must keep the key in x-goog-api-key header, never in the URL query string.
     ga = GeminiAdapter(api_key="AQ.test_dummy_token_value_1234567890")
     assert ga.model == "gemini-3.5-flash-lite"
+    assert "gemini-omni-1.2-flash" not in ga.DEFAULT_FALLBACKS
+    assert ga._parse_retry_delay_s('{"retryDelay": "23.5s"}') == 23.5
+    assert ga._parse_retry_delay_s("Please retry in 12s.") == 12.0
 
     mp4 = tmp_path / "und.mp4"
     r = subprocess.run(

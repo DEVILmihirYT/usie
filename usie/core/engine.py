@@ -306,6 +306,7 @@ class USIEEngine:
         max_dim: int = 480,
         max_bytes: int = 2_000_000,
         fps: Optional[float] = None,
+        max_duration_ms: int = 65000,
     ) -> ClipPayload:
         sess = self._require_session(session_id)
         info = self._media_for(sess)
@@ -318,6 +319,7 @@ class USIEEngine:
             max_dim=max_dim,
             max_bytes=max_bytes,
             fps=fps,
+            max_duration_ms=max_duration_ms,
         )
 
     def find_moments(

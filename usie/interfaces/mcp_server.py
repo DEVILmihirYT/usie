@@ -201,14 +201,17 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "watch_any_video",
-        "description": "Universal zero-disk video watcher & AI analyzer for ANY source: YouTube Live, YouTube old/new VOD & Shorts, Instagram public Reels/Posts, 1000+ yt-dlp sites, direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files. Monitors with SmartChangeGate and optionally analyzes an in-memory fMP4 clip with free Gemini/OpenRouter for characters, on-screen text, exact Hindi/English words, and emotion/tone.",
+        "description": "Universal zero-disk FULL continuous video watcher & AI analyzer for ANY source: YouTube Live, YouTube old/new VOD & Shorts, Instagram public Reels/Posts, 1000+ yt-dlp sites, direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files. By default (full=true) transmits the ENTIRE timeline in contiguous 60s in-memory MP4 video+audio chunks with zero skipped scenes and zero JPG files.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "source": {"type": "string", "description": "Any YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path."},
-                "seconds": {"type": "number", "default": 15.0, "minimum": 2.0, "maximum": 120.0},
-                "clip_seconds": {"type": "number", "default": 12.0, "minimum": 3.0, "maximum": 20.0},
-                "fps": {"type": "number", "default": 4.0, "minimum": 1.0, "maximum": 10.0},
+                "seconds": {"type": "number", "default": 60.0, "minimum": 2.0, "maximum": 300.0},
+                "chunk_seconds": {"type": "number", "default": 60.0, "minimum": 5.0, "maximum": 60.0},
+                "clip_fps": {"type": "number", "default": 2.0, "minimum": 1.0, "maximum": 10.0},
+                "full": {"type": "boolean", "default": True},
+                "max_chunks": {"type": "integer", "default": 0, "minimum": 0, "maximum": 30},
+                "include_gate": {"type": "boolean", "default": False},
                 "ai": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto"},
                 "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter"], "default": "auto"},
                 "question": {"type": "string", "description": "Optional specific question about what happens in the video."},
@@ -336,9 +339,13 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
         return watch_any_video(
             source=args["source"],
             engine=engine,
-            seconds=float(args.get("seconds", 15.0)),
-            clip_seconds=float(args.get("clip_seconds", 12.0)),
+            seconds=float(args.get("seconds", 60.0)),
+            chunk_seconds=float(args.get("chunk_seconds", args.get("clip_seconds", 60.0))),
             fps=float(args.get("fps", 4.0)),
+            clip_fps=float(args.get("clip_fps", 2.0)),
+            full=bool(args.get("full", True)),
+            max_chunks=int(args.get("max_chunks", 0)),
+            include_gate=bool(args.get("include_gate", False)),
             ai=str(args.get("ai", "auto")),
             provider=str(args.get("provider", "auto")),
             question=args.get("question"),
@@ -413,7 +420,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.6.0"},
+                            "serverInfo": {"name": "usie", "version": "0.7.0"},
                         },
                     })
                 elif method == "ping":

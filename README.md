@@ -123,11 +123,14 @@ usie memory <session_id> --query "Herobrine"
 usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
   --session-id <session_id> --provider opencode --model opencode/deepseek-v4.1-flash-free
 
-# ONE universal command for ANY video: YouTube Live, YouTube old/new VOD & Shorts,
-# Instagram public Reels/Posts, 1000+ yt-dlp sites, HLS/RTSP/RTMP, or WhatsApp/local files!
+# ONE universal command for FULL continuous watching (0:00 -> end, zero skipped scenes!):
+# YouTube Live, old/new YouTube VOD & Shorts, Instagram public Reels/Posts,
+# 1000+ yt-dlp sites, HLS/RTSP/RTMP, or WhatsApp/local files!
 usie watch "https://www.youtube.com/watch?v=..."
+usie watch "https://www.youtube.com/watch?v=..." --chunk-seconds 60 --clip-fps 2 --max-chunks 0
 usie watch "https://www.instagram.com/reel/..."
 usie watch "/sdcard/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video/VID-....mp4"
+usie watch "<url>" --ai off --include-gate   # lightweight smart change-gate only (zero API calls)
 
 # Inspect public YouTube Live/VOD metadata, HLS, and captions (zero download)
 usie youtube-info "https://www.youtube.com/watch?v=..." --captions
@@ -193,6 +196,13 @@ Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API
 
 ---
 
+## What's New in v0.7.0 — Full Continuous Video Mode (Zero Skipped Scenes!)
+
+- **`usie watch` & `watch_any_video` now watch 100% of the video by default (`full=true`):** instead of stopping at the first 8–12 s or sending only triggered scenes, USIE streams **contiguous back-to-back in-memory MP4 video+audio chunks** (`chunk_seconds=60`, `clip_fps=2.0`, `max_chunks=0` → full timeline up to safety cap `30` chunks / `30 min`) with **zero skipped scenes, zero downloads, and zero `.jpg`/`.png` files**!
+- **Full-length single-chunk local memory (`understand_media` + `slice_clip`):** raised chunk & clip duration guardrail from `20–30 s` to `60–65 s` (`max_bytes=4 MB`) so a full ~60 s Short goes to Gemini in **one continuous video+audio request** (`0:00 → end`, zero seam!).
+- **Smart `429` retry-backoff in `GeminiAdapter`:** honors Gemini's `retryDelay` automatically on free-tier per-minute limits and removes `gemini-omni-1.2-flash` (which has free-tier `limit: 0`) from default fallback rotation.
+- **Honest remote note:** USIE transmits 100% of the requested timeline as continuous encoded MP4 video+audio bytes (never skips quiet scenes or saves JPG frames); remote Gemini models still sample video internally per Google's API.
+
 ## What's New in v0.6.0 — Universal One-Install Video Intelligence (`usie watch`)
 
 - **ONE install for everything (`yt-dlp` bundled in `pyproject.toml` + `install.sh`):** no separate manual installs per website! Install once and watch **YouTube Live, old/new YouTube VODs & Shorts, Instagram public Reels/Posts, 1000+ `yt-dlp` sites (Twitch, X/Twitter, Reddit, Facebook, Vimeo, ...), direct HLS/RTSP/RTMP, and downloaded/WhatsApp local files** (`.mp4`, `.mov`, `.webm`, `.mkv`, `.3gp`, `.opus`, `.ogg`, `.wav`).
@@ -240,6 +250,9 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
   - **3.07× faster than real-time** (586.15 s elapsed) · **163.63 MiB peak RSS** (vs 600 MiB budget) · `pts_parsed`: **9,007 / 9,007** · `cache_reopen`: **320 ms** · **0** disk frames
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126): **1.31× real-time** (6.86 s) · **41.35 MiB peak RSS** · `audio_status`: `no_audio`
 - **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
+- **v0.7.0 full continuous video verification (Android/Termux, ZERO skipped scenes, ZERO `.jpg`/`.png` frames):**
+  - **Full 58.65 s Hindi Short (`usie watch one_time_superpower_hindi_en_subs.mp4`):** `1` continuous AV MP4 chunk (`covered_range_s: [0.0, 58.65]`) in **`18 s`** (incl. pytest) → complete word-for-word Hindi transcript from opening line to closing moral, all actions `0:00→0:46+`, `Mason (character in alien hoodie)`, acoustic prosody + tone fused, saved to SQLite memory!
+  - **Contiguous multi-chunk YouTube VOD (`Big Buck Bunny`, `aqz-KE-bpKQ`, `--chunk-seconds 60 --max-chunks 2`):** `2` contiguous back-to-back chunks (`[0.0, 60.0]` `847 KB` + `[60.0, 120.0]` `510 KB` = **`1.35 MB` total RAM**, `covered_range_s: [0.0, 120.0]`, zero gaps, zero downloads) with 18 chronological timestamp beats!
 - **v0.6.0 real-world universal `usie watch` verification (Android/Termux, ZERO downloads, ZERO `.jpg`/`.png` frames):**
   - **DW News 24/7 YouTube Live (`LuKwFajn37U`):** `46` frames (`13.06 s`), **`4` triggers vs `24` blind 1 s calls (`83.3%` saved!)** · Gemini `gemini-3.5-flash-lite` (`83.9 KB` in-memory AV fMP4) read `"DW"`, `"Under the Baobab"`, lower-third news ticker, described both studio speakers, and transcribed exact live English speech!
   - **Lofi Girl 24/7 YouTube Live (`4t4AQ15yj1M`):** `29` frames (`13.32 s`), **`2` triggers vs `23` blind 1 s calls (`91.3%` saved!)** · Gemini (`57.8 KB` AV fMP4) described the studying girl with headphones, sleeping cat, Christmas lights, `"Winter Time, Snow"`, `"NEW VINYL"`, tone `calm`.
