@@ -6,12 +6,13 @@ When the user hands you USIE, installs this repo, or asks you to analyze a video
 
 1. Check `command -v usie` (if missing, run `./install.sh` or `pip install -e .`).
 2. Run `usie doctor` immediately.
-3. **If `brain_ready` is `false`, ask the user STRAIGHT AWAY for a FREE API key** so USIE has a brain (characters/objects, exact Hindi/English words, emotion/sarcasm):
-   - **Gemini Free (recommended, all-in-one):** https://aistudio.google.com → tell user to run `usie auth set gemini` (or `usie auth set gemini --from-clipboard` on Termux).
-   - **Groq Free (exact Hindi/English words + USIE tone/cuts):** https://console.groq.com → `usie auth set groq`.
+3. **If `brain_ready` is `false`, ask the user STRAIGHT AWAY for a FREE API key (OR use zero-key `raj_raja_watch` visual Atlas):**
+   - **Groq Free 4-Key Fallback (recommended for Raj-Raja exact Hindi/English words):** https://console.groq.com → tell user to run `usie auth setup-groq` (prompts for up to 4 free keys; auto-switches on 429/error!).
+   - **Custom Platform URL + API Key:** `usie auth set custom` (user enters their own API base URL + key + optional model).
+   - **Gemini Free (all-in-one):** https://aistudio.google.com → `usie auth set gemini` (or `--from-clipboard` on Termux).
    - **OpenRouter Free (free Omni video+audio models):** https://openrouter.ai/keys → `usie auth set openrouter`.
-   - **Security rule:** NEVER ask the user to paste an API key into chat. The command uses hidden input and saves securely to `~/.config/usie/.env` (`0600`).
-   - **Skip option:** If the user explicitly chooses to skip, immediately run local zero-key analysis (`usie open`, `overview`, `scan`, `affect`, `find`, `similar`).
+   - **Security rule:** NEVER ask the user to paste an API key into chat. All commands use hidden input and save securely to `~/.config/usie/.env` (`0600`).
+   - **Skip option:** If the user explicitly chooses to skip, use `raj_raja_watch` (full-timeline in-memory visual Atlas straight to the host AI!) or local zero-key analysis (`usie open`, `overview`, `scan`, `affect`, `find`, `similar`).
 4. **If `brain_ready` is `true`:**
    - Use **`usie watch "<any-url-or-file>"`** (or MCP **`watch_any_video`**) universally for **YouTube Live, YouTube old/new VOD & Shorts, Instagram public Reels/Posts, downloaded/WhatsApp local files, and direct HLS/RTSP/RTMP**!
    - Use `usie understand --path "<video>"` (or MCP `understand_media`) for deep chunked local memory, and `usie live "<url>"` (`watch_live_stream`) for lightweight gated stream monitoring.

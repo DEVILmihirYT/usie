@@ -30,7 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
-from ..live import resolve_stream_source, run_live_session, watch_any_video
+from ..live import raj_raja_watch, resolve_stream_source, run_live_session, watch_any_video
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -213,8 +213,22 @@ TOOLS: list[dict[str, Any]] = [
                 "max_chunks": {"type": "integer", "default": 0, "minimum": 0, "maximum": 30},
                 "include_gate": {"type": "boolean", "default": False},
                 "ai": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto"},
-                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter"], "default": "auto"},
+                "provider": {"type": "string", "enum": ["auto", "gemini", "openrouter", "custom"], "default": "auto"},
                 "question": {"type": "string", "description": "Optional specific question about what happens in the video."},
+            },
+            "required": ["source"],
+        },
+    },
+    {
+        "name": "raj_raja_watch",
+        "description": "Raj-Raja Mode (zero disk .jpg/.png files!): Raj (USIE) streams the FULL 0:00->end video in RAM, packs ONE crisp chronological visual Atlas image + synced audio energy strip (returned directly as an MCP `type: image` block so Antigravity/Claude Code/Codex see the whole video with their own vision!), and adds exact timestamped Hindi/English words via Groq Whisper 4-key auto-fallback (if configured).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Any YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path."},
+                "tiles": {"type": "integer", "default": 16, "minimum": 4, "maximum": 24},
+                "max_seconds": {"type": "number", "default": 120.0, "minimum": 5.0, "maximum": 300.0},
+                "language": {"type": "string", "description": "Optional language hint (e.g. hi, en)."},
             },
             "required": ["source"],
         },
@@ -350,6 +364,14 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             provider=str(args.get("provider", "auto")),
             question=args.get("question"),
         )
+    if name == "raj_raja_watch":
+        return raj_raja_watch(
+            source=args["source"],
+            tiles=int(args.get("tiles", 16)),
+            max_seconds=float(args.get("max_seconds", 120.0)),
+            language=args.get("language"),
+            include_image_base64=True,
+        )
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -420,7 +442,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.7.0"},
+                            "serverInfo": {"name": "usie", "version": "0.8.0"},
                         },
                     })
                 elif method == "ping":
@@ -432,11 +454,16 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                     targs = params.get("arguments") or {}
                     try:
                         out = _dispatch_tool(engine, tname, targs)
+                        mcp_content = out.pop("_mcp_content", None) if isinstance(out, dict) else None
+                        if mcp_content is not None:
+                            content_blocks = mcp_content
+                        else:
+                            content_blocks = [{"type": "text", "text": json.dumps(out, separators=(",", ":"))}]
                         send({
                             "jsonrpc": "2.0",
                             "id": msg_id,
                             "result": {
-                                "content": [{"type": "text", "text": json.dumps(out, separators=(",", ":"))}],
+                                "content": content_blocks,
                                 "isError": False,
                             },
                         })

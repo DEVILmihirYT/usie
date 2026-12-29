@@ -1,10 +1,12 @@
-"""USIE v0.6.0 universal & live streaming subsystem:
+"""USIE v0.8.0 universal & live streaming subsystem:
   - One-install universal extractor (`yt-dlp` bundled + pure-Python YouTube fallback)
   - Supports YouTube Live/VOD/Shorts, Instagram public, direct HLS/RTSP/RTMP, & WhatsApp/local files
   - FFT phase-correlation SmartChangeGate + bounded audio/caption ring buffers
   - Zero-disk in-memory fMP4 stream capture + AI understanding (`watch_any_video`)
+  - Raj-Raja Mode (`raj_raja_watch`): in-memory full-timeline Atlas image + 4-key Groq Whisper
   - Optional Gemini Live BidiGenerateContent WebSocket client
 """
+from .atlas import build_delta_atlas_memory, raj_raja_watch
 from .gate import GateConfig, GateDecision, SmartChangeGate
 from .session import (
     LiveGeminiClient,
@@ -27,4 +29,6 @@ __all__ = [
     "run_live_session",
     "capture_stream_clip_memory",
     "watch_any_video",
+    "build_delta_atlas_memory",
+    "raj_raja_watch",
 ]

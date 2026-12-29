@@ -70,6 +70,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "understand_media",
             "watch_live_stream",
             "watch_any_video",
+            "raj_raja_watch",
             "query_memory",
         ]
 
@@ -98,6 +99,16 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
         assert rec["source"] == "ai"
         qm = call(14, "query_memory", {"session_id": sid, "query": "bars"})
         assert len(qm["observations"]) == 1
+
+        rr_resp = rpc(16, "tools/call", {"name": "raj_raja_watch", "arguments": {"source": str(mp4), "tiles": 6}})
+        assert rr_resp["result"]["isError"] is False, rr_resp
+        rr_blocks = rr_resp["result"]["content"]
+        assert len(rr_blocks) == 2
+        assert rr_blocks[0]["type"] == "text" and rr_blocks[1]["type"] == "image"
+        assert rr_blocks[1]["mimeType"] == "image/jpeg" and len(rr_blocks[1]["data"]) > 500
+        rr_meta = json.loads(rr_blocks[0]["text"])
+        assert rr_meta["zero_disk_frames"] is True and rr_meta["atlas"]["tile_count"] >= 4
+        assert list(tmp_path.rglob("*.jpg")) == [] and list(tmp_path.rglob("*.png")) == []
 
         bad = rpc(15, "tools/call", {"name": "nonexistent_tool", "arguments": {}})
         assert bad["result"]["isError"] is True

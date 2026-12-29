@@ -123,6 +123,13 @@ usie memory <session_id> --query "Herobrine"
 usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
   --session-id <session_id> --provider opencode --model opencode/deepseek-v4.1-flash-free
 
+# Configure up to 4 free Groq keys (auto-fallback) or ANY custom platform URL + key:
+usie auth setup-groq
+usie auth set custom   # prompts for platform URL + hidden API key + optional model
+
+# Raj-Raja Mode (in-memory full-timeline Atlas + 4-key Groq Whisper, 0 disk frames!)
+usie raj-raja "https://www.youtube.com/watch?v=..." --tiles 16
+
 # ONE universal command for FULL continuous watching (0:00 -> end, zero skipped scenes!):
 # YouTube Live, old/new YouTube VOD & Shorts, Instagram public Reels/Posts,
 # 1000+ yt-dlp sites, HLS/RTSP/RTMP, or WhatsApp/local files!
@@ -144,7 +151,7 @@ usie benchmark path/to/video.mp4 --profile balanced
 
 ---
 
-## MCP Server Setup (13 Tools, Zero SDK Dependencies)
+## MCP Server Setup (14 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -175,6 +182,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `understand_media` | Fuses visuals (characters/actions) + exact words + emotion/sarcasm via free Gemini/Omni |
 | `watch_live_stream` | Zero-download live stream / YouTube Live monitor with FFT pan-invariant change-gate + caption ring |
 | `watch_any_video` | **Universal watcher + AI analyzer** for YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files |
+| `raj_raja_watch` | **Raj-Raja Mode:** returns full `0:00→end` in-memory Atlas (`type: image`) + audio strip + 4-key Groq Whisper transcript straight to the host AI |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -195,6 +203,13 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.8.0 — Raj-Raja Mode + 4-Key Groq Fallback + `custom` Endpoint
+
+- **4-Key Groq Whisper Auto-Fallback (`usie auth setup-groq` / `usie auth set groq --slot 1..4`):** saves up to **4 free Groq API keys** (`GROQ_API_KEY`, `_2`, `_3`, `_4`) securely in `~/.config/usie/.env` (`0600`, zero echo) and automatically rotates to the next slot on `429`/`401`/`403`/`500`/`502`/`503`/timeout!
+- **`custom` Provider (`usie auth set custom`):** bring ANY OpenAI-compatible platform URL + API key + optional model (validates `https://` or `http://localhost`, blocks unsafe schemes, works in `watch`, `understand`, `ask`, and MCP tools).
+- **Raj-Raja Mode (`usie raj-raja` + 14th MCP tool `raj_raja_watch`):** zero `.jpg`/`.png` frame files written to disk! **Raj (USIE)** streams the full `0:00 → end` video in RAM, packs **ONE crisp chronological visual Atlas image + synced audio energy strip** (returned directly as a native MCP `type: "image"` block so **Antigravity / Claude Code / Codex / OpenCode** see the entire video with their own vision!), and attaches exact timestamped Hindi/English words via **Groq 4-key Whisper**!
+- **Honest MCP note:** today's MCP host clients cannot play raw `.mp4` inside tool responses, so `raj_raja_watch` sends the in-memory full-timeline Atlas + waveform + transcript straight to the host AI (while `usie watch --provider gemini|custom` sends raw continuous MP4 video+audio chunks directly to the API).
 
 ## What's New in v0.7.0 — Full Continuous Video Mode (Zero Skipped Scenes!)
 
@@ -250,6 +265,10 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
   - **3.07× faster than real-time** (586.15 s elapsed) · **163.63 MiB peak RSS** (vs 600 MiB budget) · `pts_parsed`: **9,007 / 9,007** · `cache_reopen`: **320 ms** · **0** disk frames
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126): **1.31× real-time** (6.86 s) · **41.35 MiB peak RSS** · `audio_status`: `no_audio`
 - **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
+- **v0.8.0 Raj-Raja Mode, 4-key Groq fallback, & `custom` endpoint verification (Android/Termux, ZERO disk `.jpg`/`.png` frames):**
+  - **Real `58.65 s` Hindi Short (`usie raj-raja`):** `16` full-timeline tiles (`0.0→59.0 s`), `980×614` JPEG Atlas (`107.4 KB` RAM) + synced audio energy strip, `zero_disk_frames: true`.
+  - **DW News 24/7 YouTube Live (`usie raj-raja`):** `12` live tiles (`0.0→15.0 s`), `980×474` JPEG Atlas (`93.5 KB` RAM) + synced audio energy strip, `zero_disk_frames: true`.
+  - **14-tool MCP stdio test (`raj_raja_watch`):** returns native `[{"type":"text"}, {"type":"image","mimeType":"image/jpeg"}]` content blocks with `0` files written to disk; **4-key Groq fallback** (`429 → 503 → slot 3`) and `custom` URL sanitization unit-verified (`16/16 pytest`, `25.75 s`, `0` stray `ffmpeg`).
 - **v0.7.0 full continuous video verification (Android/Termux, ZERO skipped scenes, ZERO `.jpg`/`.png` frames):**
   - **Full 58.65 s Hindi Short (`usie watch one_time_superpower_hindi_en_subs.mp4`):** `1` continuous AV MP4 chunk (`covered_range_s: [0.0, 58.65]`) in **`18 s`** (incl. pytest) → complete word-for-word Hindi transcript from opening line to closing moral, all actions `0:00→0:46+`, `Mason (character in alien hoodie)`, acoustic prosody + tone fused, saved to SQLite memory!
   - **Contiguous multi-chunk YouTube VOD (`Big Buck Bunny`, `aqz-KE-bpKQ`, `--chunk-seconds 60 --max-chunks 2`):** `2` contiguous back-to-back chunks (`[0.0, 60.0]` `847 KB` + `[60.0, 120.0]` `510 KB` = **`1.35 MB` total RAM**, `covered_range_s: [0.0, 120.0]`, zero gaps, zero downloads) with 18 chronological timestamp beats!

@@ -13,12 +13,14 @@ import os
 from typing import Any, Optional
 
 from ..adapters import (
+    CustomEndpointAdapter,
     GeminiAdapter,
     OpenRouterAdapter,
     PerceptionPack,
     _extract_json_block,
     understand_media,
 )
+from ..core.config import get_custom_api_config
 from ..core.engine import USIEEngine
 from .session import capture_stream_clip_memory, run_live_session
 from .sources import resolve_stream_source
@@ -27,6 +29,11 @@ _MAX_SAFETY_CHUNKS = 30
 
 
 def _select_ai_adapter(provider: str = "auto", model: Optional[str] = None) -> tuple[Optional[Any], str]:
+    if provider == "custom":
+        cfg = get_custom_api_config()
+        if not (cfg["base_url"] and cfg["api_key"]):
+            return None, "missing_custom_api_config"
+        return CustomEndpointAdapter(model=model), "custom"
     if provider == "gemini" or (provider == "auto" and os.environ.get("GEMINI_API_KEY")):
         if not os.environ.get("GEMINI_API_KEY"):
             return None, "missing_gemini_api_key"
@@ -35,6 +42,10 @@ def _select_ai_adapter(provider: str = "auto", model: Optional[str] = None) -> t
         if not os.environ.get("OPENROUTER_API_KEY"):
             return None, "missing_openrouter_api_key"
         return OpenRouterAdapter(model=model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"), "openrouter"
+    if provider == "auto":
+        cfg = get_custom_api_config()
+        if cfg["base_url"] and cfg["api_key"]:
+            return CustomEndpointAdapter(model=model), "custom"
     return None, "no_multimodal_api_key"
 
 

@@ -26,6 +26,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ..core.config import get_custom_api_config, get_groq_api_keys, validate_custom_base_url
 from ..core.engine import USIEEngine
 from ..core.streamer import ClipPayload
 
@@ -405,17 +406,60 @@ class GeminiAdapter:
         raise last_err
 
 
-class GroqWhisperAdapter:
-    """Optional Groq free-tier Whisper ASR helper (speech-to-text ONLY, not emotion!)."""
+class CustomEndpointAdapter(OpenAICompatibleAdapter):
+    """User-configured custom platform endpoint (any URL + API key + optional model)."""
 
-    def __init__(self, model: str = "whisper-large-v3-turbo", api_key: Optional[str] = None) -> None:
-        key = api_key or os.environ.get("GROQ_API_KEY")
+    def __init__(
+        self,
+        model: Optional[str] = None,
+        base_url: Optional[str] = None,
+        api_key: Optional[str] = None,
+        capabilities: Optional[list[str]] = None,
+    ) -> None:
+        cfg = get_custom_api_config()
+        raw_url = base_url or cfg["base_url"]
+        if not raw_url:
+            raise RuntimeError("CUSTOM_API_BASE_URL not set. Run `usie auth set custom` first.")
+        norm_url = validate_custom_base_url(raw_url)
+        key = api_key or cfg["api_key"] or None
         if not key:
-            raise RuntimeError("GROQ_API_KEY not set.")
-        self.model = model
-        self.api_key = key
+            raise RuntimeError("CUSTOM_API_KEY not set. Run `usie auth set custom` first.")
+        mdl = (model or cfg["model"] or "gpt-4o-mini").strip()
+        super().__init__(
+            model=mdl,
+            base_url=norm_url,
+            api_key=key,
+            capabilities=list(capabilities or ["text", "image", "audio", "video"]),
+        )
 
-    def transcribe_wav(self, audio_clip: ClipPayload, language: Optional[str] = None, timeout_s: int = 60) -> dict:
+
+class GroqWhisperAdapter:
+    """Groq free-tier Whisper ASR helper with automatic 4-key fallback rotation.
+
+    Reads GROQ_API_KEY, GROQ_API_KEY_2, GROQ_API_KEY_3, GROQ_API_KEY_4 (and optional
+    comma-separated GROQ_API_KEYS). On HTTP 429/401/403/500/503 or timeout, automatically
+    switches to the next key slot without ever printing or logging any secret value.
+    """
+
+    def __init__(
+        self,
+        model: str = "whisper-large-v3-turbo",
+        api_key: Optional[str] = None,
+        api_keys: Optional[list[str]] = None,
+    ) -> None:
+        if api_keys is not None:
+            keys = [k.strip() for k in api_keys if k and k.strip()][:4]
+        elif api_key:
+            keys = [api_key.strip()]
+        else:
+            keys = get_groq_api_keys()
+        if not keys:
+            raise RuntimeError("No Groq API key configured. Run `usie auth setup-groq` (up to 4 free keys).")
+        self.model = model
+        self.api_keys = keys
+        self.api_key = keys[0]
+
+    def _build_request(self, audio_clip: ClipPayload, key: str, language: Optional[str]) -> urllib.request.Request:
         boundary = f"----usie-{uuid.uuid4().hex}"
         chunks: list[bytes] = []
 
@@ -437,17 +481,45 @@ class GroqWhisperAdapter:
         chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
         body = b"".join(chunks)
 
-        req = urllib.request.Request(
+        return urllib.request.Request(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             data=body,
             headers={
-                "Authorization": f"Bearer {self.api_key}",
+                "Authorization": f"Bearer {key}",
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+
+    def transcribe_wav(self, audio_clip: ClipPayload, language: Optional[str] = None, timeout_s: int = 60) -> dict:
+        last_err: Optional[Exception] = None
+        rotated: list[str] = []
+        for idx, key in enumerate(self.api_keys):
+            req = self._build_request(audio_clip, key=key, language=language)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                data["_groq_key_slot_used"] = idx + 1
+                data["_groq_keys_total"] = len(self.api_keys)
+                if rotated:
+                    data["_groq_fallback_rotated"] = rotated
+                return data
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", "ignore").replace(key, "<REDACTED>")[:200]
+                last_err = RuntimeError(f"Groq HTTP {exc.code} (slot {idx + 1}): {err_body}")
+                if exc.code in (429, 401, 403, 500, 502, 503) and idx + 1 < len(self.api_keys):
+                    rotated.append(f"slot_{idx + 1}_http_{exc.code}->slot_{idx + 2}")
+                    continue
+                raise last_err from exc
+            except Exception as exc:
+                safe_msg = str(exc).replace(key, "<REDACTED>")[:180]
+                last_err = RuntimeError(f"Groq error (slot {idx + 1}): {type(exc).__name__}: {safe_msg}")
+                if idx + 1 < len(self.api_keys):
+                    rotated.append(f"slot_{idx + 1}_{type(exc).__name__}->slot_{idx + 2}")
+                    continue
+                raise last_err from exc
+        assert last_err is not None
+        raise last_err
 
 
 class OpenCodeCLIAdapter:
@@ -581,8 +653,10 @@ def understand_media(
                 chosen_provider = "gemini"
             elif os.environ.get("OPENROUTER_API_KEY"):
                 chosen_provider = "openrouter"
-            elif os.environ.get("GROQ_API_KEY"):
+            elif get_groq_api_keys():
                 chosen_provider = "groq"
+            elif get_custom_api_config()["base_url"] and get_custom_api_config()["api_key"]:
+                chosen_provider = "custom"
             else:
                 return {
                     "ok": False,
@@ -590,16 +664,16 @@ def understand_media(
                     "brain_ready": False,
                     "session_id": session_id,
                     "prompt_user": (
-                        "USIE needs a FREE API key to unlock its brain (character/object recognition, "
-                        "exact Hindi/English words, and emotion/sarcasm). Ask the user to add one privately "
-                        "in their terminal (NEVER paste keys in chat): "
+                        "USIE needs a FREE API key (never paste keys in chat!): "
+                        "`usie auth setup-groq` (up to 4 free Groq keys with auto-fallback) OR "
                         "`usie auth set gemini` (all-in-one, free at https://aistudio.google.com) OR "
-                        "`usie auth set groq` (exact words, free at https://console.groq.com) "
-                        "+ optional `usie auth set openrouter`. Or continue with local zero-key timeline only."
+                        "`usie auth set custom` (bring your own platform URL + API key) OR "
+                        "`usie auth set openrouter`. Or use zero-key `raj_raja_watch` visual Atlas mode."
                     ),
                     "free_options": [
+                        {"provider": "groq", "capabilities": "exact Hindi/English words (4-key auto-fallback) + Raj-Raja visual Atlas", "command": "usie auth setup-groq", "url": "https://console.groq.com"},
                         {"provider": "gemini", "capabilities": "characters + exact words + emotion/sarcasm", "command": "usie auth set gemini", "url": "https://aistudio.google.com"},
-                        {"provider": "groq", "capabilities": "exact Hindi/English words + USIE tone/cuts", "command": "usie auth set groq", "url": "https://console.groq.com"},
+                        {"provider": "custom", "capabilities": "bring any custom platform URL + API key", "command": "usie auth set custom", "url": None},
                         {"provider": "openrouter", "capabilities": "free Omni video+audio models", "command": "usie auth set openrouter", "url": "https://openrouter.ai/keys"},
                     ],
                     "local_fallback_available": True,
@@ -608,7 +682,11 @@ def understand_media(
             adapter = GeminiAdapter(model=model or "gemini-3.5-flash-lite")
         elif chosen_provider == "openrouter":
             adapter = OpenRouterAdapter(model=model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
-            if os.environ.get("GROQ_API_KEY"):
+            if get_groq_api_keys():
+                groq = GroqWhisperAdapter()
+        elif chosen_provider == "custom":
+            adapter = CustomEndpointAdapter(model=model)
+            if get_groq_api_keys():
                 groq = GroqWhisperAdapter()
         elif chosen_provider == "groq":
             groq = GroqWhisperAdapter(model=model or "whisper-large-v3-turbo")

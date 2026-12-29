@@ -34,6 +34,83 @@ def load_user_env(path: Optional[Path] = None) -> list[str]:
     return loaded
 
 
+def save_user_env_vars(updates: dict[str, str], path: Optional[Path] = None) -> Path:
+    """Persist KEY=VALUE updates into ~/.config/usie/.env with mode 0600 (zero secret echo)."""
+    p = path or USER_ENV_PATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    if p.exists():
+        drop = {f"{k}=" for k in updates.keys()}
+        lines = [
+            ln for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if not any(ln.startswith(prefix) for prefix in drop)
+        ]
+    for k, v in updates.items():
+        clean_k = str(k).strip()
+        clean_v = str(v).replace("\r", "").replace("\n", "").strip()
+        if clean_k and clean_v:
+            lines.append(f"{clean_k}={clean_v}")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(p, 0o600)
+    return p
+
+
+GROQ_KEY_VARS: tuple[str, ...] = (
+    "GROQ_API_KEY",
+    "GROQ_API_KEY_2",
+    "GROQ_API_KEY_3",
+    "GROQ_API_KEY_4",
+)
+
+
+def get_groq_api_keys() -> list[str]:
+    """Return up to 4 configured Groq API keys in priority order (deduplicated, zero echo)."""
+    keys: list[str] = []
+    seen: set[str] = set()
+    for var in GROQ_KEY_VARS:
+        val = (os.environ.get(var) or "").strip()
+        if val and val not in seen:
+            keys.append(val)
+            seen.add(val)
+    extra = (os.environ.get("GROQ_API_KEYS") or "").strip()
+    if extra:
+        for part in extra.split(","):
+            val = part.strip()
+            if val and val not in seen:
+                keys.append(val)
+                seen.add(val)
+    return keys[:4]
+
+
+def validate_custom_base_url(raw_url: str) -> str:
+    """Validate and normalize a user-supplied custom AI platform URL safely."""
+    import urllib.parse
+
+    u = str(raw_url or "").strip()
+    if not u or any(ch.isspace() for ch in u):
+        raise ValueError("Custom platform URL must be non-empty and contain no spaces.")
+    low = u.lower()
+    if low.startswith(("file://", "javascript:", "data:", "pipe:", "concat:", "subfile:", "content://")):
+        raise ValueError(f"Rejected unsafe custom platform URL scheme: {u[:48]}")
+    if "://" not in u:
+        u = "https://" + u
+    parsed = urllib.parse.urlparse(u)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise ValueError(f"Invalid custom platform URL: {u[:64]}")
+    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("Plain http:// is only allowed for localhost/127.0.0.1; use https:// for remote APIs.")
+    return u.rstrip("/")
+
+
+def get_custom_api_config() -> dict[str, str]:
+    """Return user-configured custom OpenAI-compatible platform settings (never logs secrets)."""
+    return {
+        "base_url": (os.environ.get("CUSTOM_API_BASE_URL") or "").strip(),
+        "api_key": (os.environ.get("CUSTOM_API_KEY") or "").strip(),
+        "model": (os.environ.get("CUSTOM_API_MODEL") or "").strip(),
+    }
+
+
 @dataclass(frozen=True)
 class Profile:
     """Resource-bounded configuration for a single-decode perception pass."""

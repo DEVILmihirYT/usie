@@ -15,6 +15,7 @@ from typing import Optional
 
 import getpass
 from ..adapters import (
+    CustomEndpointAdapter,
     FREE_MODEL_CATALOG,
     GeminiAdapter,
     OpenAICompatibleAdapter,
@@ -23,9 +24,17 @@ from ..adapters import (
     ask_video,
     understand_media,
 )
-from ..core.config import USER_ENV_PATH, load_user_env
+from ..core.config import (
+    GROQ_KEY_VARS,
+    USER_ENV_PATH,
+    get_custom_api_config,
+    get_groq_api_keys,
+    load_user_env,
+    save_user_env_vars,
+    validate_custom_base_url,
+)
 from ..core.engine import USIEEngine
-from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, watch_any_video
+from ..live import LiveGeminiClient, raj_raja_watch, resolve_stream_source, run_live_session, watch_any_video
 from .mcp_server import serve_stdio
 
 
@@ -50,14 +59,22 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
 
     has_gemini = bool(os.environ.get("GEMINI_API_KEY"))
     has_or = bool(os.environ.get("OPENROUTER_API_KEY"))
-    has_groq = bool(os.environ.get("GROQ_API_KEY"))
+    groq_keys = get_groq_api_keys()
+    has_groq = bool(groq_keys)
+    custom_cfg = get_custom_api_config()
+    has_custom = bool(custom_cfg["base_url"] and custom_cfg["api_key"])
     brain_providers = [
-        name for name, flag in (("gemini", has_gemini), ("openrouter", has_or), ("groq", has_groq)) if flag
+        name for name, flag in (
+            ("gemini", has_gemini),
+            ("openrouter", has_or),
+            ("groq", has_groq),
+            ("custom", has_custom),
+        ) if flag
     ]
-    if has_gemini or has_or:
+    if has_gemini or has_or or has_custom:
         brain_mode = "full_av"
     elif has_groq:
-        brain_mode = "words_only"
+        brain_mode = "raj_raja_words_plus_atlas"
     else:
         brain_mode = "none"
 
@@ -82,7 +99,14 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
             "OPENROUTER_API_KEY": has_or,
             "GEMINI_API_KEY": has_gemini,
             "GROQ_API_KEY": has_groq,
+            "CUSTOM_API_KEY": has_custom,
         },
+        "groq_key_slots_configured": len(groq_keys),
+        "groq_key_slots_max": 4,
+        "custom_endpoint_configured": has_custom,
+        "custom_base_url": custom_cfg["base_url"] or None,
+        "custom_model": custom_cfg["model"] or None,
+        "atlas_ready": bool(__import__("importlib.util").util.find_spec("PIL")),
         "brain_ready": bool(brain_providers),
         "brain_mode": brain_mode,
         "brain_providers": brain_providers,
@@ -306,14 +330,70 @@ def _cmd_understand(args: argparse.Namespace) -> int:
 
 
 def _cmd_auth(args: argparse.Namespace) -> int:
-    """Securely store a free provider API key in ~/.config/usie/.env (mode 0600, zero echo)."""
+    """Securely store provider API keys (4-slot Groq fallback or custom URL + key) in ~/.config/usie/.env (mode 0600)."""
     import urllib.error
     import urllib.request
+
+    if args.auth_cmd == "setup-groq":
+        updates: dict[str, str] = {}
+        sys.stderr.write("Enter up to 4 free Groq API keys (hidden input; press Enter to skip any slot):\n")
+        for i, var in enumerate(GROQ_KEY_VARS, start=1):
+            raw = getpass.getpass(f"  Groq key slot {i}/4 ({var}): ").strip()
+            if not raw:
+                if i == 1:
+                    continue
+                break
+            if "\n" in raw or " " in raw or len(raw) < 20:
+                raise ValueError(f"Input does not look like a valid {var} token.")
+            updates[var] = raw
+        if not updates:
+            raise ValueError("No Groq keys entered.")
+        saved = save_user_env_vars(updates)
+        _print_json({
+            "ok": True,
+            "provider": "groq",
+            "slots_saved": list(updates.keys()),
+            "total_slots_saved": len(updates),
+            "saved_to": str(saved),
+            "mode": "0600",
+        })
+        return 0
+
+    if args.provider == "custom":
+        base_raw = (args.base_url or "").strip()
+        if not base_raw:
+            base_raw = input("Enter custom platform API URL (e.g. https://api.openai.com/v1 or https://api.example.com/v1): ").strip()
+        norm_url = validate_custom_base_url(base_raw)
+        if args.from_clipboard:
+            clip_bin = shutil.which("termux-clipboard-get")
+            if not clip_bin:
+                raise RuntimeError("termux-clipboard-get not found; omit --from-clipboard to enter securely.")
+            api_key = subprocess.run([clip_bin], capture_output=True, text=True, timeout=10).stdout.strip()
+        else:
+            api_key = getpass.getpass("Enter CUSTOM_API_KEY (input hidden): ").strip()
+        if not api_key or "\n" in api_key or " " in api_key or len(api_key) < 8:
+            raise ValueError("Input does not look like a valid API key.")
+        model_name = (args.model or "").strip()
+        if not model_name and not args.from_clipboard:
+            model_name = input("Enter optional model name (press Enter for default): ").strip()
+        updates = {"CUSTOM_API_BASE_URL": norm_url, "CUSTOM_API_KEY": api_key}
+        if model_name:
+            updates["CUSTOM_API_MODEL"] = model_name
+        saved = save_user_env_vars(updates)
+        _print_json({
+            "ok": True,
+            "provider": "custom",
+            "base_url": norm_url,
+            "model": model_name or None,
+            "saved_to": str(saved),
+            "mode": "0600",
+        })
+        return 0
 
     env_map = {
         "gemini": "GEMINI_API_KEY",
         "openrouter": "OPENROUTER_API_KEY",
-        "groq": "GROQ_API_KEY",
+        "groq": GROQ_KEY_VARS[max(0, min(int(args.slot) - 1, 3))],
     }
     var = env_map[args.provider]
     if args.from_clipboard:
@@ -340,14 +420,8 @@ def _cmd_auth(args: argparse.Namespace) -> int:
             msg = e.read().decode("utf-8", "ignore").replace(raw, "<REDACTED>")[:260]
             raise RuntimeError(f"Gemini key rejected (HTTP {e.code}): {msg}") from e
 
-    USER_ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
-    lines = []
-    if USER_ENV_PATH.exists():
-        lines = [ln for ln in USER_ENV_PATH.read_text(encoding="utf-8").splitlines() if not ln.startswith(f"{var}=")]
-    lines.append(f"{var}={raw}")
-    USER_ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.chmod(USER_ENV_PATH, 0o600)
-    _print_json({"ok": True, "provider": args.provider, "var": var, "saved_to": str(USER_ENV_PATH), "mode": "0600"})
+    saved = save_user_env_vars({var: raw})
+    _print_json({"ok": True, "provider": args.provider, "var": var, "saved_to": str(saved), "mode": "0600"})
     return 0
 
 
@@ -366,6 +440,8 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             adapter = GeminiAdapter(model=args.model or "gemini-3.5-flash-lite")
         elif provider == "opencode":
             adapter = OpenCodeCLIAdapter(model=args.model or "opencode/deepseek-v4.1-flash-free")
+        elif provider == "custom":
+            adapter = CustomEndpointAdapter(model=args.model, base_url=args.base_url)
         elif provider == "openai-compat":
             if not args.base_url or not args.model:
                 raise ValueError("--base-url and --model are required for openai-compat")
@@ -445,6 +521,18 @@ def _cmd_live(args: argparse.Namespace) -> int:
     if bidi_probe is not None:
         data["bidi_probe"] = bidi_probe
     _print_json(data)
+    return 0
+
+
+def _cmd_raj_raja(args: argparse.Namespace) -> int:
+    out = raj_raja_watch(
+        source=args.source,
+        tiles=args.tiles,
+        max_seconds=args.seconds,
+        language=args.language,
+        include_image_base64=False,
+    )
+    _print_json(out)
     return 0
 
 
@@ -575,7 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
     pund.add_argument("--path", default=None)
     pund.add_argument("--session-id", default=None)
     pund.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
-    pund.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter", "groq"])
+    pund.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter", "groq", "custom"])
     pund.add_argument("--model", default=None)
     pund.add_argument("--start-ms", type=int, default=0)
     pund.add_argument("--end-ms", type=int, default=None)
@@ -584,19 +672,23 @@ def build_parser() -> argparse.ArgumentParser:
     pund.add_argument("--language", default=None)
     pund.add_argument("--no-record", action="store_true")
 
-    pauth = sub.add_parser("auth", help="Securely store free provider keys in ~/.config/usie/.env (mode 0600)")
+    pauth = sub.add_parser("auth", help="Securely store provider keys in ~/.config/usie/.env (mode 0600)")
     pauth_sub = pauth.add_subparsers(dest="auth_cmd", required=True)
-    pset = pauth_sub.add_parser("set", help="Save a free API key silently without echoing")
-    pset.add_argument("provider", choices=["gemini", "openrouter", "groq"])
+    pset = pauth_sub.add_parser("set", help="Save a provider API key (or custom platform URL + key) silently")
+    pset.add_argument("provider", choices=["gemini", "openrouter", "groq", "custom"])
+    pset.add_argument("--slot", type=int, default=1, choices=[1, 2, 3, 4], help="Groq key slot (1-4 fallback)")
+    pset.add_argument("--base-url", default=None, help="Custom platform API URL (for provider=custom)")
+    pset.add_argument("--model", default=None, help="Optional custom model name (for provider=custom)")
     pset.add_argument("--from-clipboard", action="store_true")
     pset.add_argument("--skip-verify", action="store_true")
+    pauth_sub.add_parser("setup-groq", help="Interactively save up to 4 free Groq API keys with automatic fallback")
 
     pask = sub.add_parser("ask", help="Ask a free/compatible AI model about a session/video")
     pask.add_argument("question")
     pask.add_argument("--session-id", default=None)
     pask.add_argument("--path", default=None)
     pask.add_argument("--profile", default="balanced", choices=["fast", "balanced", "detailed"])
-    pask.add_argument("--provider", default="opencode", choices=["opencode", "openrouter", "gemini", "openai-compat"])
+    pask.add_argument("--provider", default="opencode", choices=["opencode", "openrouter", "gemini", "custom", "openai-compat"])
     pask.add_argument("--model", default=None)
     pask.add_argument("--base-url", default=None)
     pask.add_argument("--start-ms", type=int, default=0)
@@ -626,9 +718,15 @@ def build_parser() -> argparse.ArgumentParser:
     pwt.add_argument("--include-gate", action="store_true", help="Also run SmartChangeGate motion/cut pass")
     pwt.add_argument("--max-triggers", type=int, default=20)
     pwt.add_argument("--ai", default="auto", choices=["auto", "on", "off"])
-    pwt.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter"])
+    pwt.add_argument("--provider", default="auto", choices=["auto", "gemini", "openrouter", "custom"])
     pwt.add_argument("--model", default=None)
     pwt.add_argument("--question", default=None)
+
+    prr = sub.add_parser("raj-raja", help="Raj-Raja Mode: in-memory full-timeline Atlas + 4-key Groq Whisper transcript (zero disk frames)")
+    prr.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
+    prr.add_argument("--tiles", type=int, default=16, help="Full-timeline tiles in Atlas (4-24)")
+    prr.add_argument("--seconds", type=float, default=120.0, help="Max duration for live streams")
+    prr.add_argument("--language", default=None)
 
     pbm = sub.add_parser("benchmark", help="Benchmark single-decode speed, RSS, caching, and zero-disk invariant")
     pbm.add_argument("path")
@@ -661,6 +759,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "youtube-info": _cmd_youtube_info,
         "live": _cmd_live,
         "watch": _cmd_watch,
+        "raj-raja": _cmd_raj_raja,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

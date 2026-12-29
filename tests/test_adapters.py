@@ -88,6 +88,54 @@ def test_understand_media_and_env_loader(tmp_path: Path, monkeypatch) -> None:
     assert ga._parse_retry_delay_s('{"retryDelay": "23.5s"}') == 23.5
     assert ga._parse_retry_delay_s("Please retry in 12s.") == 12.0
 
+    # Custom endpoint URL validation & 4-key Groq fallback rotation (zero network).
+    from io import BytesIO
+    import json as _json
+    import urllib.error
+    import urllib.request
+    import pytest
+    from usie.adapters import GroqWhisperAdapter
+    from usie.core.config import get_groq_api_keys, save_user_env_vars, validate_custom_base_url
+    from usie.core.streamer import ClipPayload
+
+    assert validate_custom_base_url("api.example.com/v1/") == "https://api.example.com/v1"
+    assert validate_custom_base_url("http://localhost:11434/v1") == "http://localhost:11434/v1"
+    for bad_u in ("file:///etc/passwd", "javascript:alert(1)", "http://evil.com/v1"):
+        with pytest.raises(ValueError):
+            validate_custom_base_url(bad_u)
+
+    env_p = tmp_path / "custom.env"
+    save_user_env_vars({"GROQ_API_KEY": "gsk_1_dummy", "GROQ_API_KEY_2": "gsk_2_dummy"}, path=env_p)
+    assert (env_p.stat().st_mode & 0o777) == 0o600
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_key_one_1234567890")
+    monkeypatch.setenv("GROQ_API_KEY_2", "gsk_key_two_1234567890")
+    monkeypatch.setenv("GROQ_API_KEY_3", "gsk_key_three_1234567890")
+    monkeypatch.setenv("GROQ_API_KEY_4", "gsk_key_four_1234567890")
+    assert len(get_groq_api_keys()) == 4
+
+    calls = []
+    class _FakeResp:
+        def __init__(self, body): self._b = body
+        def read(self): return self._b
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def _fake_urlopen(req, timeout=60):
+        idx = len(calls) + 1
+        calls.append(req.headers.get("Authorization", ""))
+        if idx == 1:
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(b'{"error":"rate limit"}'))
+        if idx == 2:
+            raise urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, BytesIO(b'{"error":"busy"}'))
+        return _FakeResp(_json.dumps({"text": "Ash chose Pikachu", "segments": []}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    gw = GroqWhisperAdapter()
+    dummy_wav = ClipPayload(data=b"RIFF" + b"\x00" * 44, fmt="wav", mime_type="audio/wav", mode="audio", start_ms=0, end_ms=1000, duration_ms=1000, sha256="x")
+    tr = gw.transcribe_wav(dummy_wav)
+    assert tr["text"] == "Ash chose Pikachu"
+    assert tr["_groq_key_slot_used"] == 3 and len(tr["_groq_fallback_rotated"]) == 2
+
     mp4 = tmp_path / "und.mp4"
     r = subprocess.run(
         [
