@@ -127,6 +127,10 @@ usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
 usie auth setup-groq
 usie auth set custom   # prompts for platform URL + hidden API key + optional model
 
+# Creator-ready timestamped captions (SRT / VTT / TXT / JSON) with tone & acoustic cues:
+usie captions path/to/video.mp4 --format srt --raw
+usie captions "https://www.youtube.com/watch?v=..." --format vtt --out captions.vtt
+
 # Zero-key, zero-AI bridge: show ANY image or video straight to host AI agents (0 disk frames!)
 usie show path/to/image.png
 usie show "https://www.youtube.com/watch?v=..." --include-mp4
@@ -155,7 +159,7 @@ usie benchmark path/to/video.mp4 --profile balanced
 
 ---
 
-## MCP Server Setup (15 Tools, Zero SDK Dependencies)
+## MCP Server Setup (16 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -188,6 +192,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `watch_any_video` | **Universal watcher + AI analyzer** for YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files |
 | `watch_visual_atlas` | **Visual Atlas Mode:** returns full `0:00→end` in-memory Atlas (`type: image`) + audio strip + 4-key Groq Whisper transcript straight to the host AI |
 | `show_media_to_agent` | **Zero-key, zero-AI bridge:** shows ANY image or video/stream straight to host AI agents in RAM (`type: image` + optional continuous `video/mp4` embedded `type: resource` blob) |
+| `generate_captions` | **Caption generator:** creator-ready `srt`/`vtt`/`txt`/`json` with tone & acoustic cues (`[excited]`, `[loud]`, `[pause-before]`) via 4-key Groq / Gemini / `custom` |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -208,6 +213,12 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.10.0 — Creator-Ready Caption Generator (`usie captions` / `generate_captions`)
+
+- **16th MCP tool `generate_captions` + `usie captions <url-or-file>`:** generates timestamped **`srt`, `vtt`, `txt`, or `json`** captions with optional tone/expression & measured acoustic cue tags (`[excited]`, `[tense]`, `[loud]`, `[soft]`, `[pause-before]`, `[music]`) for **ANY source** (local/WhatsApp, YouTube Live/VOD/Shorts, Instagram public, HLS/RTSP/RTMP) — **zero `.jpg`/`.png` frame files and zero downloaded video files**!
+- **Smart auto-cascade:** `4-key Groq Whisper` → `Gemini` (`gemini-3.5-flash-lite` continuous 60 s AV chunks + tone tags) → `custom` endpoint URL+key → public YouTube captions → structured `needs_api_key`.
+- Note: `show_media_to_agent` (`usie show`) is already integrated in `usie mcp` (registered globally in OpenCode at `~/.config/opencode/opencode.json`).
 
 ## What's New in v0.9.0 — Zero-Key, Zero-AI Image & Video Bridge (`usie show` / `show_media_to_agent`)
 
@@ -277,6 +288,7 @@ Measured on device (3.3 GiB total RAM, ~740 MiB free, no GPU):
   - **3.07× faster than real-time** (586.15 s elapsed) · **163.63 MiB peak RSS** (vs 600 MiB budget) · `pts_parsed`: **9,007 / 9,007** · `cache_reopen`: **320 ms** · **0** disk frames
 - **Real 8.97 s 960×540 video-only animation** (`detailed`, native 23.96 fps, 224×126): **1.31× real-time** (6.86 s) · **41.35 MiB peak RSS** · `audio_status`: `no_audio`
 - **In-memory clip full-decode check (real Hindi Short, 4 s window):** `av/mp4` (240 KB, 1.24 s), `av/webm` (151 KB, 6.67 s), `video/mp4` (214 KB, 0.82 s), `audio/wav` (128 KB, 0.16 s), `audio/ogg` (26 KB, 0.23 s) — all 5 passed `ffmpeg -v error -i pipe:0 -f null -` with `rc=0`.
+- **v0.10.0 caption generator verification (`usie captions one_time_superpower_hindi_en_subs.mp4 --format srt --raw`):** produced **`16` exact Hindi/Hinglish SRT cues** spanning `00:00:00,000 → 00:00:58,600` with accurate tone tags (`[humorous]` → `[calm]` → `[tense]` → `[excited]` → `[calm]`), **`17/17 pytest`** (`18.96 s`, 16-tool MCP), `0` disk frames, `0` stray `ffmpeg`.
 - **v0.8.0 Visual Atlas Mode, 4-key Groq fallback, & `custom` endpoint verification (Android/Termux, ZERO disk `.jpg`/`.png` frames):**
   - **Real `58.65 s` Hindi Short (`usie atlas`):** `16` full-timeline tiles (`0.0→59.0 s`), `980×614` JPEG Atlas (`107.4 KB` RAM) + synced audio energy strip, `zero_disk_frames: true`.
   - **DW News 24/7 YouTube Live (`usie atlas`):** `12` live tiles (`0.0→15.0 s`), `980×474` JPEG Atlas (`93.5 KB` RAM) + synced audio energy strip, `zero_disk_frames: true`.

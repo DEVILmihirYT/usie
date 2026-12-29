@@ -30,7 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
-from ..live import resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
+from ..live import generate_captions, resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -250,6 +250,24 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "generate_captions",
+        "description": "Generate creator-ready timestamped captions (SRT, VTT, TXT, JSON) with optional expression/tone & measured acoustic cues ([excited], [tense], [loud], [soft], [pause-before]) for ANY video or audio source (local/WhatsApp, YouTube Live/VOD, Instagram public, HLS/RTSP/RTMP). Auto-selects 4-key Groq Whisper -> Gemini -> custom URL+key -> public YouTube captions. Zero .jpg/.png frames on disk.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Any video/audio path or URL."},
+                "format": {"type": "string", "enum": ["srt", "vtt", "txt", "json"], "default": "srt"},
+                "provider": {"type": "string", "enum": ["auto", "groq", "gemini", "custom", "youtube_captions"], "default": "auto"},
+                "language": {"type": "string", "description": "Optional language hint (e.g. hi, en)."},
+                "chunk_seconds": {"type": "number", "default": 60.0, "minimum": 10.0, "maximum": 60.0},
+                "max_chunks": {"type": "integer", "default": 0, "minimum": 0, "maximum": 30},
+                "include_tone_tags": {"type": "boolean", "default": True},
+                "out_path": {"type": "string", "description": "Optional file path to save the generated subtitle file."},
+            },
+            "required": ["source"],
+        },
+    },
+    {
         "name": "query_memory",
         "description": "Retrieve prior observations and measured events matching keywords or a time range, with provenance and timestamps.",
         "inputSchema": {
@@ -398,6 +416,17 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             clip_seconds=float(args.get("clip_seconds", 30.0)),
             include_media_base64=True,
         )
+    if name == "generate_captions":
+        return generate_captions(
+            source=args["source"],
+            provider=str(args.get("provider", "auto")),
+            language=args.get("language"),
+            fmt=str(args.get("format", "srt")),
+            chunk_seconds=float(args.get("chunk_seconds", 60.0)),
+            max_chunks=int(args.get("max_chunks", 0)),
+            include_tone_tags=bool(args.get("include_tone_tags", True)),
+            out_path=args.get("out_path"),
+        )
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -468,7 +497,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.9.0"},
+                            "serverInfo": {"name": "usie", "version": "0.10.0"},
                         },
                     })
                 elif method == "ping":

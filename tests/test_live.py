@@ -160,3 +160,61 @@ def test_l5_live_session_and_security_uri_and_bidi_payload(tmp_path: Path) -> No
     assert setup["setup"]["outputAudioTranscription"] == {}
     chunk_msg = gc.build_audio_chunk_message(np.zeros(1600, dtype=np.float32))
     assert chunk_msg["realtimeInput"]["mediaChunks"][0]["mimeType"] == "audio/pcm;rate=16000"
+
+
+def test_l6_caption_generator_srt_vtt_and_acoustic_cues(tmp_path: Path) -> None:
+    """Verify SRT/VTT/TXT formatting, acoustic loud/pause cues, and zero-disk generate_captions."""
+    import json as _json
+    from usie.live.captions import _annotate_acoustic_cues, format_srt, format_txt, format_vtt, generate_captions
+    from usie.core.streamer import ClipPayload
+
+    # Build 4 s WAV: 1 s quiet, 1.5 s silence gap, 1.5 s loud tone.
+    sr = 16000
+    t1 = np.arange(sr, dtype=np.float32) / sr
+    t2 = np.arange(int(1.5 * sr), dtype=np.float32) / sr
+    pcm = np.concatenate([
+        0.04 * np.sin(2 * np.pi * 220 * t1),
+        np.zeros(int(1.5 * sr), dtype=np.float32),
+        0.45 * np.sin(2 * np.pi * 440 * t2),
+    ])
+    pcm16 = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype(np.int16)
+    wav = ClipPayload(data=b"RIFF" + b"\x00" * 40 + pcm16.tobytes(), fmt="wav", mime_type="audio/wav", mode="audio", start_ms=0, end_ms=4000, duration_ms=4000, sha256="w")
+
+    segs = [
+        {"start_ms": 0, "end_ms": 1000, "text": "Shuru me shant", "tone": "calm", "tags": []},
+        {"start_ms": 2500, "end_ms": 4000, "text": "Bhaago!", "tone": "excited", "tags": []},
+    ]
+    _annotate_acoustic_cues(segs, wav)
+    assert "pause-before" in segs[1]["tags"] and "loud" in segs[1]["tags"]
+    srt = format_srt(segs, include_tone_tags=True)
+    assert "00:00:00,000 --> 00:00:01,000" in srt and "[excited]" in srt and "Bhaago!" in srt
+    assert format_vtt(segs).startswith("WEBVTT")
+    assert "[00:00:02-00:00:04]" in format_txt(segs)
+
+    mp4 = tmp_path / "cap_src.mp4"
+    r = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=160x90:r=10:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-shortest", str(mp4),
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr.decode()
+
+    class _FakeCapAdapter:
+        model = "fake-cap"
+        def ask(self, pack):
+            return {"model": "fake-cap", "answer": _json.dumps({
+                "language": "hi-en",
+                "segments": [{"start_s": 0.0, "end_s": 2.0, "text": "Test caption line", "tone": "tense"}],
+            })}
+
+    out_srt = tmp_path / "out.srt"
+    res = generate_captions(str(mp4), provider="gemini", fmt="srt", out_path=str(out_srt), adapter_override=_FakeCapAdapter())
+    assert res["ok"] is True and res["segment_count"] == 1 and res["zero_disk_frames"] is True
+    assert out_srt.is_file() and "[tense] Test caption line" in out_srt.read_text(encoding="utf-8")
+    assert list(tmp_path.rglob("*.jpg")) == [] and list(tmp_path.rglob("*.png")) == []

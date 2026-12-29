@@ -72,6 +72,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "watch_any_video",
             "watch_visual_atlas",
             "show_media_to_agent",
+            "generate_captions",
             "query_memory",
         ]
 

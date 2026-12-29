@@ -34,7 +34,7 @@ from ..core.config import (
     validate_custom_base_url,
 )
 from ..core.engine import USIEEngine
-from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
+from ..live import LiveGeminiClient, generate_captions, resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
 from .mcp_server import serve_stdio
 
 
@@ -524,6 +524,25 @@ def _cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_captions(args: argparse.Namespace) -> int:
+    out = generate_captions(
+        source=args.source,
+        provider=args.provider,
+        model=args.model,
+        language=args.language,
+        fmt=args.format,
+        chunk_seconds=args.chunk_seconds,
+        max_chunks=args.max_chunks,
+        include_tone_tags=not args.no_tone,
+        out_path=args.out,
+    )
+    if args.raw and out.get("captions") is not None:
+        sys.stdout.write(out["captions"])
+    else:
+        _print_json(out)
+    return 0
+
+
 def _cmd_show(args: argparse.Namespace) -> int:
     out = show_media_to_agent(
         source=args.source,
@@ -736,6 +755,18 @@ def build_parser() -> argparse.ArgumentParser:
     pwt.add_argument("--model", default=None)
     pwt.add_argument("--question", default=None)
 
+    pcap = sub.add_parser("captions", help="Generate creator-ready SRT/VTT/TXT/JSON captions with optional emotion & acoustic cue tags")
+    pcap.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
+    pcap.add_argument("--format", default="srt", choices=["srt", "vtt", "txt", "json"])
+    pcap.add_argument("--provider", default="auto", choices=["auto", "groq", "gemini", "custom", "youtube_captions"])
+    pcap.add_argument("--model", default=None)
+    pcap.add_argument("--language", default=None, help="Optional language hint (e.g. hi, en)")
+    pcap.add_argument("--chunk-seconds", type=float, default=60.0)
+    pcap.add_argument("--max-chunks", type=int, default=0, help="0 = full video up to safety cap (30 chunks)")
+    pcap.add_argument("--no-tone", action="store_true", help="Omit [excited]/[loud]/[pause-before] tone/cue tags")
+    pcap.add_argument("--out", default=None, help="Optional path to save .srt/.vtt/.txt/.json file")
+    pcap.add_argument("--raw", action="store_true", help="Print raw SRT/VTT/TXT text instead of JSON envelope")
+
     psh = sub.add_parser("show", help="Zero-key, zero-AI bridge to show ANY image or video to host AI agents (0 disk frames)")
     psh.add_argument("source", help="Image (.png/.jpg/.webp URL/path) or any video/stream URL/path")
     psh.add_argument("--max-dim", type=int, default=1280)
@@ -783,6 +814,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "watch": _cmd_watch,
         "atlas": _cmd_atlas,
         "show": _cmd_show,
+        "captions": _cmd_captions,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

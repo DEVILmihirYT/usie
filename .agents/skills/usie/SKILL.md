@@ -1,6 +1,6 @@
 ---
 name: usie
-description: Universal zero-disk-frame video+audio+image perception engine (CLI + 15-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Supports zero-key/zero-AI `show_media_to_agent` (`usie show`), Visual Atlas (`watch_visual_atlas`), 4-key Groq fallback (`usie auth setup-groq`), and `custom` platform URL+key.
+description: Universal zero-disk-frame video+audio+image perception engine (CLI + 16-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Includes zero-key/zero-AI `show_media_to_agent` (`usie show`), tone-tagged `generate_captions` (`usie captions` SRT/VTT/TXT/JSON), Visual Atlas (`watch_visual_atlas`), 4-key Groq fallback, and `custom` URL+key.
 ---
 
 # USIE Skill
@@ -15,6 +15,8 @@ description: Universal zero-disk-frame video+audio+image perception engine (CLI 
    - If the user says **skip**, proceed immediately with local zero-key analysis below.
 
 ## Workflow
+- **Zero-key image/video bridge (0 disk frames):** MCP `show_media_to_agent` (or CLI `usie show "<image-or-video>"`).
+- **Tone-tagged captions (SRT/VTT/TXT/JSON):** MCP `generate_captions` (or CLI `usie captions "<url-or-file>" --format srt`).
 - **Visual Atlas Mode (host AI sees full video with its own vision + 4-key Groq words, 0 disk frames):** MCP `watch_visual_atlas` (or CLI `usie atlas "<url-or-file>"`).
 - **Setup 4 free Groq keys (auto-fallback) or custom URL+key:** `usie auth setup-groq` / `usie auth set custom` (hidden terminal input — never paste keys in chat!).
 - **Universal (any video — YouTube Live/VOD/Shorts, Instagram public, WhatsApp/downloaded local files, HLS/RTSP/RTMP):** `usie watch "<url-or-file>"` (or MCP `watch_any_video`).

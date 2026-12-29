@@ -7,6 +7,7 @@
   - Optional Gemini Live BidiGenerateContent WebSocket client
 """
 from .atlas import build_delta_atlas_memory, show_media_to_agent, watch_visual_atlas
+from .captions import format_srt, format_txt, format_vtt, generate_captions
 from .gate import GateConfig, GateDecision, SmartChangeGate
 from .session import (
     LiveGeminiClient,
@@ -32,4 +33,8 @@ __all__ = [
     "build_delta_atlas_memory",
     "watch_visual_atlas",
     "show_media_to_agent",
+    "generate_captions",
+    "format_srt",
+    "format_vtt",
+    "format_txt",
 ]
