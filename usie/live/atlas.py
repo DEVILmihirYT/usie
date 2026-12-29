@@ -204,6 +204,7 @@ def watch_visual_atlas(
     max_seconds: float = 120.0,
     language: Optional[str] = None,
     include_image_base64: bool = True,
+    use_keys: bool = True,
 ) -> dict[str, Any]:
     """Build a full-timeline in-memory visual + audio Atlas for the host AI agent.
 
@@ -262,7 +263,7 @@ def watch_visual_atlas(
     groq_info: dict[str, Any] = {"used": False, "keys_configured": len(get_groq_api_keys())}
     warnings: list[str] = list(target.notes)
 
-    if wav_clip is not None and get_groq_api_keys():
+    if use_keys and wav_clip is not None and get_groq_api_keys():
         try:
             groq = GroqWhisperAdapter()
             tr = groq.transcribe_wav(wav_clip, language=language)
@@ -283,7 +284,7 @@ def watch_visual_atlas(
         except Exception as exc:
             warnings.append(f"groq_asr_error:{type(exc).__name__}:{str(exc)[:180]}")
             groq_info["error"] = str(exc)[:180]
-    elif wav_clip is not None:
+    elif use_keys and wav_clip is not None:
         warnings.append("no_groq_api_key_run_usie_auth_setup_groq_for_4_key_whisper_captions")
 
     bars = _compute_waveform_bars(wav_clip, num_bars=12)
@@ -315,3 +316,163 @@ def watch_visual_atlas(
             {"type": "image", "data": b64, "mimeType": "image/jpeg"},
         ]
     return payload
+
+
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+
+def _is_image_source(raw: str) -> bool:
+    import urllib.parse
+    low = raw.strip().lower()
+    if low.startswith(("http://", "https://")):
+        return urllib.parse.urlparse(low).path.endswith(_IMAGE_EXTS)
+    return low.endswith(_IMAGE_EXTS)
+
+
+def show_media_to_agent(
+    source: str,
+    max_dim: int = 1280,
+    tiles: int = 16,
+    max_seconds: float = 120.0,
+    include_mp4: bool = False,
+    clip_seconds: float = 30.0,
+    include_media_base64: bool = True,
+) -> dict[str, Any]:
+    """Zero-key, zero-AI bridge that shows ANY image OR video directly to host AI agents
+    (Claude Code, Antigravity, Codex, OpenCode) strictly in RAM with ZERO files cut to disk.
+
+    - Images (local file or http/https image URL): returns crisp in-memory `type: "image"` block.
+    - Videos/streams (local/WhatsApp, YouTube Live/VOD, Instagram public, HLS/RTSP/RTMP):
+      returns full-timeline in-memory Visual Atlas (`type: "image"`) + audio energy timeline,
+      and when `include_mp4=True`, also attaches continuous in-memory `video/mp4` bytes as an
+      MCP embedded `type: "resource"` blob (honestly noting some MCP hosts ignore raw MP4 blobs).
+    """
+    import json
+    import urllib.request
+    from pathlib import Path
+    from PIL import Image
+    from .session import capture_stream_clip_memory
+
+    raw = str(source).strip()
+    low = raw.lower()
+    if low.startswith(("concat:", "pipe:", "subfile:", "data:", "file://", "javascript:", "content://")):
+        raise ValueError(f"Rejected unsafe or unsupported URI scheme: {raw[:64]}")
+
+    # --- 1. Direct Image path (local or http/https URL, zero disk temp files) ---
+    if _is_image_source(raw):
+        if low.startswith(("http://", "https://")):
+            req = urllib.request.Request(raw, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14)"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                img_bytes = resp.read(10_000_001)
+            if len(img_bytes) > 10_000_000:
+                raise ValueError("Remote image exceeds 10 MB memory guardrail.")
+            src_kind = "remote_image"
+            title = raw.rsplit("/", 1)[-1][:80]
+        else:
+            p = Path(raw).expanduser().resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"Image file not found: {raw}")
+            if p.stat().st_size > 20_000_000:
+                raise ValueError("Local image exceeds 20 MB memory guardrail.")
+            img_bytes = p.read_bytes()
+            src_kind = "local_image"
+            title = p.name
+
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            im_rgb = im.convert("RGB")
+            orig_w, orig_h = im_rgb.size
+            longest = max(orig_w, orig_h)
+            cap = max(64, min(int(max_dim), 2048))
+            if longest > cap:
+                scale = cap / float(longest)
+                im_rgb = im_rgb.resize((max(1, int(orig_w * scale)), max(1, int(orig_h * scale))), Image.LANCZOS)
+            out_w, out_h = im_rgb.size
+            buf = io.BytesIO()
+            im_rgb.save(buf, format="JPEG", quality=85, optimize=True)
+            out_bytes = buf.getvalue()
+
+        payload: dict[str, Any] = {
+            "ok": True,
+            "mode": "agent_image_zero_key",
+            "media_kind": "image",
+            "source": {"original": raw, "source_type": src_kind, "title": title},
+            "original_size": [orig_w, orig_h],
+            "delivered_size": [out_w, out_h],
+            "byte_size": len(out_bytes),
+            "used_api_key": False,
+            "used_internal_ai": False,
+            "zero_disk_frames": True,
+        }
+        if include_media_base64:
+            b64 = base64.b64encode(out_bytes).decode("ascii")
+            payload["_mcp_content"] = [
+                {"type": "text", "text": json.dumps(payload, separators=(",", ":"))},
+                {"type": "image", "data": b64, "mimeType": "image/jpeg"},
+            ]
+        return payload
+
+    # --- 2. Any Video / Live Stream (ZERO keys, ZERO internal AI, ZERO disk frames!) ---
+    atlas_out = watch_visual_atlas(
+        source=raw,
+        tiles=tiles,
+        max_seconds=max_seconds,
+        include_image_base64=include_media_base64,
+        use_keys=False,
+    )
+    if not atlas_out.get("ok"):
+        atlas_out["used_api_key"] = False
+        atlas_out["used_internal_ai"] = False
+        return atlas_out
+
+    mcp_blocks = atlas_out.pop("_mcp_content", None)
+    atlas_out["mode"] = "agent_video_zero_key"
+    atlas_out["media_kind"] = "video"
+    atlas_out["used_api_key"] = False
+    atlas_out["used_internal_ai"] = False
+    atlas_out["mp4_attached"] = False
+    atlas_out["host_note"] = (
+        "No API key, no internal AI, and zero .jpg/.png files written to disk. "
+        "Claude Code / Antigravity / Codex cannot natively play raw .mp4 inside MCP tool results today, "
+        "so USIE delivers the full 0:00->end visual timeline as an in-memory `image` block "
+        "(plus optional continuous `video/mp4` embedded resource when include_mp4=true)."
+    )
+
+    if include_mp4 and include_media_base64:
+        target = resolve_stream_source(raw)
+        if target.stream_url:
+            clip = capture_stream_clip_memory(
+                target,
+                duration_s=max(2.0, min(float(clip_seconds), 60.0)),
+                max_dim=360,
+                fps=2.0,
+                max_bytes=4_000_000,
+            )
+            atlas_out["mp4_attached"] = True
+            atlas_out["mp4_info"] = {
+                "mime_type": clip.mime_type,
+                "mode": clip.mode,
+                "duration_ms": clip.duration_ms,
+                "byte_size": len(clip.data),
+                "sha256": clip.sha256,
+            }
+            mp4_b64 = base64.b64encode(clip.data).decode("ascii")
+            if mcp_blocks is None:
+                mcp_blocks = [{"type": "text", "text": json.dumps(atlas_out, separators=(",", ":"))}]
+            else:
+                mcp_blocks[0] = {"type": "text", "text": json.dumps(atlas_out, separators=(",", ":"))}
+            mcp_blocks.append({
+                "type": "resource",
+                "resource": {
+                    "uri": "usie://memory/clip.mp4",
+                    "mimeType": "video/mp4",
+                    "blob": mp4_b64,
+                },
+            })
+
+    if include_media_base64:
+        if mcp_blocks is None:
+            mcp_blocks = [{"type": "text", "text": json.dumps(atlas_out, separators=(",", ":"))}]
+        else:
+            mcp_blocks[0] = {"type": "text", "text": json.dumps(atlas_out, separators=(",", ":"))}
+        atlas_out["_mcp_content"] = mcp_blocks
+    return atlas_out

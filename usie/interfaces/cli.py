@@ -34,7 +34,7 @@ from ..core.config import (
     validate_custom_base_url,
 )
 from ..core.engine import USIEEngine
-from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, watch_any_video, watch_visual_atlas
+from ..live import LiveGeminiClient, resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
 from .mcp_server import serve_stdio
 
 
@@ -524,6 +524,20 @@ def _cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_show(args: argparse.Namespace) -> int:
+    out = show_media_to_agent(
+        source=args.source,
+        max_dim=args.max_dim,
+        tiles=args.tiles,
+        max_seconds=args.seconds,
+        include_mp4=args.include_mp4,
+        clip_seconds=args.clip_seconds,
+        include_media_base64=False,
+    )
+    _print_json(out)
+    return 0
+
+
 def _cmd_atlas(args: argparse.Namespace) -> int:
     out = watch_visual_atlas(
         source=args.source,
@@ -722,6 +736,14 @@ def build_parser() -> argparse.ArgumentParser:
     pwt.add_argument("--model", default=None)
     pwt.add_argument("--question", default=None)
 
+    psh = sub.add_parser("show", help="Zero-key, zero-AI bridge to show ANY image or video to host AI agents (0 disk frames)")
+    psh.add_argument("source", help="Image (.png/.jpg/.webp URL/path) or any video/stream URL/path")
+    psh.add_argument("--max-dim", type=int, default=1280)
+    psh.add_argument("--tiles", type=int, default=16)
+    psh.add_argument("--seconds", type=float, default=120.0)
+    psh.add_argument("--include-mp4", action="store_true")
+    psh.add_argument("--clip-seconds", type=float, default=30.0)
+
     prr = sub.add_parser("atlas", help="Visual Atlas Mode: in-memory full-timeline Atlas + 4-key Groq Whisper transcript (zero disk frames)")
     prr.add_argument("source", help="YouTube/Instagram/web URL, HLS/RTSP/RTMP stream, or downloaded/WhatsApp file path")
     prr.add_argument("--tiles", type=int, default=16, help="Full-timeline tiles in Atlas (4-24)")
@@ -760,6 +782,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "live": _cmd_live,
         "watch": _cmd_watch,
         "atlas": _cmd_atlas,
+        "show": _cmd_show,
         "ask": _cmd_ask,
         "benchmark": _cmd_benchmark,
         "mcp": _cmd_mcp,

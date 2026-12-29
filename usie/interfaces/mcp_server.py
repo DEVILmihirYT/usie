@@ -30,7 +30,7 @@ from typing import Any, Optional
 from ..adapters import understand_media
 from ..core.config import load_user_env
 from ..core.engine import USIEEngine
-from ..live import resolve_stream_source, run_live_session, watch_any_video, watch_visual_atlas
+from ..live import resolve_stream_source, run_live_session, show_media_to_agent, watch_any_video, watch_visual_atlas
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -234,6 +234,22 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "show_media_to_agent",
+        "description": "Zero-key, zero-AI bridge that shows ANY image (.png/.jpg/.webp path or URL) OR video/stream (local/WhatsApp, YouTube Live/VOD, Instagram public, HLS/RTSP/RTMP) straight to the host AI agent (Claude Code, Antigravity, Codex, OpenCode) in RAM with ZERO files cut to disk. Images return as MCP `type: image`; videos return full-timeline Visual Atlas (`type: image`) + optional continuous `video/mp4` embedded `type: resource` blob.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Image path/URL or any video/stream path/URL."},
+                "max_dim": {"type": "integer", "default": 1280, "minimum": 64, "maximum": 2048},
+                "tiles": {"type": "integer", "default": 16, "minimum": 4, "maximum": 24},
+                "max_seconds": {"type": "number", "default": 120.0, "minimum": 5.0, "maximum": 300.0},
+                "include_mp4": {"type": "boolean", "default": False},
+                "clip_seconds": {"type": "number", "default": 30.0, "minimum": 2.0, "maximum": 60.0},
+            },
+            "required": ["source"],
+        },
+    },
+    {
         "name": "query_memory",
         "description": "Retrieve prior observations and measured events matching keywords or a time range, with provenance and timestamps.",
         "inputSchema": {
@@ -372,6 +388,16 @@ def _dispatch_tool(engine: USIEEngine, name: str, args: dict[str, Any]) -> dict[
             language=args.get("language"),
             include_image_base64=True,
         )
+    if name == "show_media_to_agent":
+        return show_media_to_agent(
+            source=args["source"],
+            max_dim=int(args.get("max_dim", 1280)),
+            tiles=int(args.get("tiles", 16)),
+            max_seconds=float(args.get("max_seconds", 120.0)),
+            include_mp4=bool(args.get("include_mp4", False)),
+            clip_seconds=float(args.get("clip_seconds", 30.0)),
+            include_media_base64=True,
+        )
     if name == "query_memory":
         return engine.query_memory(
             session_id=args["session_id"],
@@ -442,7 +468,7 @@ def serve_stdio(db_path: str | Path | None = None) -> int:
                         "result": {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "usie", "version": "0.8.1"},
+                            "serverInfo": {"name": "usie", "version": "0.9.0"},
                         },
                     })
                 elif method == "ping":

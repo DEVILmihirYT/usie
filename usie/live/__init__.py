@@ -6,7 +6,7 @@
   - Visual Atlas Mode (`watch_visual_atlas`): in-memory full-timeline Atlas image + 4-key Groq Whisper
   - Optional Gemini Live BidiGenerateContent WebSocket client
 """
-from .atlas import build_delta_atlas_memory, watch_visual_atlas
+from .atlas import build_delta_atlas_memory, show_media_to_agent, watch_visual_atlas
 from .gate import GateConfig, GateDecision, SmartChangeGate
 from .session import (
     LiveGeminiClient,
@@ -31,4 +31,5 @@ __all__ = [
     "watch_any_video",
     "build_delta_atlas_memory",
     "watch_visual_atlas",
+    "show_media_to_agent",
 ]

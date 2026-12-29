@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "usie"
-version = "0.8.1"
+version = "0.9.0"
 description = "Universal Sensory Intelligence Engine: zero-disk-frame, single-decode synchronized video+audio perception, persistent multimodal memory, and stdio MCP server for any AI model."
 readme = "README.md"
 license = "MIT"

@@ -1,6 +1,6 @@
 ---
 name: usie
-description: Universal zero-disk-frame video+audio perception engine (CLI + 14-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Supports 4-key Groq Whisper fallback (`usie auth setup-groq`), `custom` platform URL+key (`usie auth set custom`), and in-memory Visual Atlas MCP mode (`watch_visual_atlas`).
+description: Universal zero-disk-frame video+audio+image perception engine (CLI + 15-tool stdio MCP). One install (`yt-dlp` bundled) watches YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files. Supports zero-key/zero-AI `show_media_to_agent` (`usie show`), Visual Atlas (`watch_visual_atlas`), 4-key Groq fallback (`usie auth setup-groq`), and `custom` platform URL+key.
 ---
 
 # USIE Skill

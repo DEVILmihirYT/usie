@@ -127,6 +127,10 @@ usie ask "Summarize pacing, vocal delivery shifts, and top 3 moments" \
 usie auth setup-groq
 usie auth set custom   # prompts for platform URL + hidden API key + optional model
 
+# Zero-key, zero-AI bridge: show ANY image or video straight to host AI agents (0 disk frames!)
+usie show path/to/image.png
+usie show "https://www.youtube.com/watch?v=..." --include-mp4
+
 # Visual Atlas Mode (in-memory full-timeline Atlas + 4-key Groq Whisper, 0 disk frames!)
 usie atlas "https://www.youtube.com/watch?v=..." --tiles 16
 
@@ -151,7 +155,7 @@ usie benchmark path/to/video.mp4 --profile balanced
 
 ---
 
-## MCP Server Setup (14 Tools, Zero SDK Dependencies)
+## MCP Server Setup (15 Tools, Zero SDK Dependencies)
 
 USIE runs a strict stdio JSON-RPC 2.0 MCP server (stdout `fd 1` is isolated exclusively for protocol messages; logs go to `stderr`):
 
@@ -183,6 +187,7 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 | `watch_live_stream` | Zero-download live stream / YouTube Live monitor with FFT pan-invariant change-gate + caption ring |
 | `watch_any_video` | **Universal watcher + AI analyzer** for YouTube Live/VOD/Shorts, Instagram public, 1000+ sites, HLS/RTSP/RTMP, and downloaded/WhatsApp files |
 | `watch_visual_atlas` | **Visual Atlas Mode:** returns full `0:00→end` in-memory Atlas (`type: image`) + audio strip + 4-key Groq Whisper transcript straight to the host AI |
+| `show_media_to_agent` | **Zero-key, zero-AI bridge:** shows ANY image or video/stream straight to host AI agents in RAM (`type: image` + optional continuous `video/mp4` embedded `type: resource` blob) |
 | `query_memory` | Keyword + time-range retrieval across observations & events |
 
 ---
@@ -203,6 +208,13 @@ Or with OpenCode: `opencode mcp add --global usie -- usie mcp`.
 Optional env vars (never hardcoded, never read from other apps): `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` (ASR only). Also supports any local OpenAI-compatible server (Ollama / LM Studio / vLLM) via `--provider openai-compat --base-url ...`.
 
 ---
+
+## What's New in v0.9.0 — Zero-Key, Zero-AI Image & Video Bridge (`usie show` / `show_media_to_agent`)
+
+- **15th MCP tool `show_media_to_agent` + `usie show <image-or-video>`:** works with **ZERO API keys, ZERO internal AI models, and ZERO `.jpg`/`.png` frame files written to disk**!
+  - **Images** (`.png`/`.jpg`/`.webp`/`.bmp`/`.gif` local path or `http`/`https` URL, loaded strictly in RAM) → crisp MCP `type: "image"` block straight to Claude Code / Antigravity / Codex / OpenCode!
+  - **Videos / live streams** (local/WhatsApp, YouTube Live/VOD, Instagram public, HLS/RTSP/RTMP) → full `0:00 → end` in-memory Visual Atlas (`type: "image"`) **+** optional continuous in-memory `video/mp4` embedded `type: "resource"` blob (`include_mp4=true`, zero frames cut to disk!).
+- **Honest MCP host note:** today's Claude Code / Antigravity / Codex MCP hosts cannot natively *play* raw `.mp4` inside `tools/call` responses — that's why `show_media_to_agent` delivers the in-memory `image` Atlas alongside the optional continuous `video/mp4` resource blob so hosts see the whole video immediately while remaining ready for native video-capable MCP hosts.
 
 ## What's New in v0.8.0 — Visual Atlas Mode + 4-Key Groq Fallback + `custom` Endpoint
 

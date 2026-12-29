@@ -71,6 +71,7 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
             "watch_live_stream",
             "watch_any_video",
             "watch_visual_atlas",
+            "show_media_to_agent",
             "query_memory",
         ]
 
@@ -108,7 +109,28 @@ def test_mcp_stdio_all_9_tools(tmp_path: Path) -> None:
         assert rr_blocks[1]["mimeType"] == "image/jpeg" and len(rr_blocks[1]["data"]) > 500
         rr_meta = json.loads(rr_blocks[0]["text"])
         assert rr_meta["zero_disk_frames"] is True and rr_meta["atlas"]["tile_count"] >= 4
-        assert list(tmp_path.rglob("*.jpg")) == [] and list(tmp_path.rglob("*.png")) == []
+
+        # Test zero-key, zero-AI show_media_to_agent on BOTH an image AND a video w/ include_mp4=True!
+        from PIL import Image
+        png = tmp_path / "sample.png"
+        Image.new("RGB", (320, 180), (40, 180, 90)).save(png)
+        sh_img = rpc(17, "tools/call", {"name": "show_media_to_agent", "arguments": {"source": str(png), "max_dim": 200}})
+        assert sh_img["result"]["isError"] is False, sh_img
+        sh_ib = sh_img["result"]["content"]
+        assert sh_ib[0]["type"] == "text" and sh_ib[1]["type"] == "image"
+        sh_im = json.loads(sh_ib[0]["text"])
+        assert sh_im["used_api_key"] is False and sh_im["used_internal_ai"] is False and sh_im["delivered_size"][0] == 200
+
+        sh_vid = rpc(18, "tools/call", {"name": "show_media_to_agent", "arguments": {"source": str(mp4), "tiles": 4, "include_mp4": True, "clip_seconds": 3.0}})
+        assert sh_vid["result"]["isError"] is False, sh_vid
+        sh_vb = sh_vid["result"]["content"]
+        assert len(sh_vb) == 3 and sh_vb[1]["type"] == "image" and sh_vb[2]["type"] == "resource"
+        assert sh_vb[2]["resource"]["mimeType"] == "video/mp4" and len(sh_vb[2]["resource"]["blob"]) > 500
+        sh_vm = json.loads(sh_vb[0]["text"])
+        assert sh_vm["used_api_key"] is False and sh_vm["used_internal_ai"] is False and sh_vm["mp4_attached"] is True
+        # Only our own test input sample.png should exist — ZERO extracted frames!
+        assert [p.name for p in tmp_path.rglob("*.jpg")] == []
+        assert [p.name for p in tmp_path.rglob("*.png")] == ["sample.png"]
 
         bad = rpc(15, "tools/call", {"name": "nonexistent_tool", "arguments": {}})
         assert bad["result"]["isError"] is True
